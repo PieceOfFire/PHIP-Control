@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="280" viewBox="0 0 1000 280">
+  <title>Обычный цикл с клапанами</title>
+  <desc>Поток, t1, спектр 1, t2, включение реле, t3, спектр 2, t4, выключение реле.</desc>
+  <rect width="1000" height="280" fill="white"/>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto-start-reverse">
+      <path d="M 7 4 L 1 1 M 7 4 L 1 7" fill="none" stroke="#206d83" stroke-width="1.3"/>
+    </marker>
+  </defs>
+  <g font-family="Arial, sans-serif" fill="#206d83" font-size="22" text-anchor="middle">
+    <text x="140" y="29">t1</text>
+    <text x="408" y="29">t2</text>
+    <text x="572" y="29">t3</text>
+    <text x="862" y="29">t4</text>
+    <g stroke="#206d83" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)">
+      <path d="M 60 42 H 220"/>
+      <path d="M 345 42 H 470"/>
+      <path d="M 490 42 H 655"/>
+      <path d="M 790 42 H 935"/>
+    </g>
+    <text x="44" y="76" font-size="18">Новый</text>
+    <text x="44" y="97" font-size="18">поток</text>
+    <path d="M 44 108 V 120" fill="none" stroke="#206d83" stroke-width="2" marker-end="url(#arrow)"/>
+    <path d="M 44 125 H 230 V 96 H 240 V 125 H 330 V 96 H 340 V 125 H 670 V 96 H 680 V 125 H 770 V 96 H 780 V 125 H 955"
+          fill="none" stroke="#206d83" stroke-width="2.5"/>
+    <g font-size="18">
+      <text x="230" y="79">Пуск</text><text x="330" y="79">Ответ</text>
+      <text x="670" y="79">Пуск</text><text x="770" y="79">Ответ</text>
+    </g>
+    <g fill="#e8f1f5" stroke="#206d83" stroke-width="1.5">
+      <rect x="218" y="143" width="130" height="36" rx="4"/>
+      <rect x="658" y="143" width="130" height="36" rx="4"/>
+    </g>
+    <text x="283" y="168" font-size="20">Спектр 1</text>
+    <text x="723" y="168" font-size="20">Спектр 2</text>
+    <text x="955" y="155" text-anchor="end" fill="#687887" font-size="18">Следующая</text>
+    <text x="955" y="177" text-anchor="end" fill="#687887" font-size="18">точка →</text>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="20" fill="#49795b">
+    <text x="22" y="211">Реле клапанов</text>
+    <path d="M 44 254 H 480 V 224 H 945 V 254 H 970" fill="none" stroke="#49795b" stroke-width="2.5"/>
+    <text x="250" y="244" text-anchor="middle" fill="#687887">OFF</text>
+    <text x="710" y="215" text-anchor="middle">ON</text>
+    <text x="994" y="244" text-anchor="end" font-size="18" fill="#687887">OFF</text>
+  </g>
+</svg>

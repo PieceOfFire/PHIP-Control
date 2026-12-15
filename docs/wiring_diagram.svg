@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1160" viewBox="0 0 1800 1160">
+<title>PHIP Control — схема подключения</title>
+<desc>Монтажная схема с логическими выводами: D8 START, DONE через 1 кОм на D2 с подтяжкой 10 кОм на GND; D4 IN1, D5 IN2, Arduino 5V на VCC; MP1584 OUT+ на JD-VCC. Земли раздельные.</desc>
+<defs>
+ <style>text{font-family:'Segoe UI',Arial,sans-serif;fill:#182330} .title{font-size:40px;font-weight:800} .h{font-size:24px;font-weight:700} .t{font-size:20px} .s{font-size:17px} .pin{font-size:21px;font-weight:700} .wire{fill:none;stroke-linejoin:round;stroke-linecap:round} .conductors path{filter:url(#outline)} .line{stroke:#182330;stroke-width:3;fill:none} .pcbtext{fill:white;font-size:16px;font-weight:600} .foot{font-size:18px}</style>
+ <filter id="outline" filterUnits="userSpaceOnUse" x="0" y="0" width="1800" height="1160"><feMorphology in="SourceAlpha" operator="dilate" radius="2" result="wide"/><feFlood flood-color="white"/><feComposite in2="wide" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <g id="terminal"><circle r="7" fill="white" stroke="#182330" stroke-width="3"/></g>
+ <g id="screw"><circle r="8" fill="#dce1e5" stroke="#4d5961" stroke-width="2"/><path d="M-5 0H5" stroke="#4d5961" stroke-width="2"/></g>
+ <g id="bnc"><rect x="-43" y="-24" width="38" height="48" rx="5" fill="#aeb8bd" stroke="#263640" stroke-width="2"/><ellipse cx="-43" cy="0" rx="12" ry="24" fill="#dbe1e4" stroke="#263640" stroke-width="2"/><ellipse cx="-43" cy="0" rx="7" ry="17" fill="white" stroke="#62717a"/><circle cx="-43" cy="0" r="3" fill="#be8d25"/></g>
+</defs>
+<rect width="1800" height="1160" fill="white"/>
+<text x="900" y="54" text-anchor="middle" class="title">PHIP Control — схема подключения</text>
+
+<!-- Boards are pictorial; the explicitly labelled connection nodes govern. -->
+<g id="computer">
+ <rect x="40" y="307" width="220" height="132" rx="12" fill="#263640"/>
+ <rect x="49" y="317" width="202" height="111" rx="4" fill="#dceff7"/>
+ <path d="M40 439L15 463H285L260 439Z" fill="#bac6ce" stroke="#263640" stroke-width="2"/>
+ <text x="150" y="365" text-anchor="middle" class="h">ПК</text><text x="150" y="398" text-anchor="middle" class="t">PHIP Control</text>
+ <text x="286" y="392" class="s">USB</text>
+ <path d="M260 417H370" class="wire" stroke="#182330" stroke-width="10"/><path d="M260 417H370" class="wire" stroke="#298ecb" stroke-width="6"/>
+ <path d="M80 307V176H180M115 176V247H180" class="wire" stroke="#788a97" stroke-width="3" stroke-dasharray="7 5"/>
+ <rect x="180" y="148" width="154" height="57" rx="9" fill="#edf3f7" stroke="#788a97" stroke-width="2"/><text x="257" y="183" text-anchor="middle" class="t">Bronkhorst 1</text>
+ <rect x="180" y="219" width="154" height="57" rx="9" fill="#edf3f7" stroke="#788a97" stroke-width="2"/><text x="257" y="254" text-anchor="middle" class="t">Bronkhorst 2</text>
+ <text x="40" y="126" class="s">Отдельные COM-интерфейсы MFC</text>
+</g>
+<g id="arduino">
+ <rect x="370" y="290" width="410" height="402" rx="20" fill="#006789" stroke="#163440" stroke-width="3"/>
+ <circle cx="393" cy="313" r="9" fill="white"/><circle cx="755" cy="313" r="9" fill="white"/><circle cx="393" cy="669" r="9" fill="white"/>
+ <text x="550" y="330" text-anchor="middle" font-size="28" font-weight="700" fill="white" style="fill:white">Arduino Uno</text>
+ <text x="518" y="357" text-anchor="middle" class="pcbtext">USB / CH340</text>
+ <rect x="351" y="386" width="76" height="68" rx="4" fill="#b9c4cd" stroke="#43545e" stroke-width="3"/>
+ <rect x="457" y="420" width="103" height="105" fill="#24313c" stroke="#13222c" stroke-width="3"/>
+ <path d="M450 428H437M450 446H437M450 464H437M450 482H437M450 500H437M567 428H580M567 446H580M567 464H580M567 482H580M567 500H580M467 412V397M486 412V397M505 412V397M524 412V397M543 412V397M467 532V547M486 532V547M505 532V547M524 532V547M543 532V547" stroke="#c1ccd2" stroke-width="7"/>
+ <text x="509" y="466" text-anchor="middle" class="pcbtext">ATmega</text><text x="509" y="490" text-anchor="middle" class="pcbtext">328P</text>
+ <rect x="414" y="573" width="170" height="25" rx="4" fill="#17252e"/><rect x="414" y="610" width="170" height="25" rx="4" fill="#17252e"/>
+ <path d="M427 578V592M447 578V592M467 578V592M487 578V592M507 578V592M527 578V592M547 578V592M567 578V592M427 615V629M447 615V629M467 615V629M487 615V629M507 615V629M527 615V629M547 615V629M567 615V629" stroke="#b7c1c8" stroke-width="7"/>
+ <rect x="633" y="349" width="112" height="312" rx="8" fill="#f5fafc"/>
+ <g class="pin"><text x="650" y="385">D8</text><text x="650" y="435">D2</text><text x="650" y="485">D4</text><text x="650" y="535">D5</text><text x="650" y="585">5V</text><text x="644" y="635">GND</text></g>
+ <text x="380" y="720" class="s">Выводы сгруппированы условно.</text><text x="380" y="743" class="s">Подключать по маркировке пинов.</text>
+</g>
+<g id="relay-board">
+ <rect x="1000" y="350" width="365" height="350" rx="16" fill="#252d32" stroke="#10191e" stroke-width="3"/>
+ <circle cx="1019" cy="369" r="8" fill="white"/><circle cx="1345" cy="680" r="8" fill="white"/>
+ <rect x="1134" y="384" width="111" height="119" rx="6" fill="#168ccc" stroke="#66b4df" stroke-width="2"/>
+ <rect x="1134" y="535" width="111" height="119" rx="6" fill="#168ccc" stroke="#66b4df" stroke-width="2"/>
+ <text x="1188" y="432" text-anchor="middle" class="pcbtext">РЕЛЕ 1</text><text x="1188" y="458" text-anchor="middle" class="pcbtext">5 V</text>
+ <text x="1188" y="584" text-anchor="middle" class="pcbtext">РЕЛЕ 2</text><text x="1188" y="610" text-anchor="middle" class="pcbtext">5 V</text>
+ <g fill="#f7f9fa"><rect x="1007" y="380" width="106" height="128" rx="4"/><rect x="1007" y="558" width="106" height="96" rx="4"/></g>
+ <g class="pin"><text x="1051" y="402">VCC</text><text x="1051" y="447">IN1</text><text x="1051" y="492">IN2</text><text x="1051" y="587" font-size="18">JD-VCC</text><text x="1051" y="637">GND</text></g>
+ <rect x="1263" y="372" width="90" height="114" rx="5" fill="#d7f0fa"/><rect x="1263" y="532" width="90" height="114" rx="5" fill="#d7f0fa"/>
+ <g font-size="18" font-weight="700"><text x="1268" y="397">COM1</text><text x="1277" y="437">NO1</text><text x="1277" y="477">NC1</text><text x="1268" y="557">COM2</text><text x="1277" y="597">NO2</text><text x="1277" y="637">NC2</text></g>
+ <text x="1134" y="329" class="h">Два реле · 5 V</text>
+ <rect x="1004" y="714" width="361" height="41" rx="7" fill="#ffed7b" stroke="#b68a14" stroke-width="2"/>
+ <text x="1184" y="742" text-anchor="middle" font-size="22" font-weight="800">ДЖАМПЕР JD-VCC—VCC СНЯТ</text>
+ <text x="1004" y="785" class="t">LOW = ON; HIGH = OFF</text><text x="1004" y="808" class="s">NC1 и NC2 не подключены</text>
+</g>
+<g id="buck">
+ <rect x="1060" y="99" width="278" height="160" rx="9" fill="#397c49" stroke="#214d31" stroke-width="3"/>
+ <rect x="1166" y="136" width="66" height="75" rx="6" fill="#929da6" stroke="#56616a" stroke-width="3"/><text x="1199" y="179" text-anchor="middle" class="t">4R7</text>
+ <circle cx="1246" cy="130" r="15" fill="#cbb886" stroke="#524a37" stroke-width="3"/><path d="M1236 130H1256" stroke="#524a37" stroke-width="3"/>
+ <rect x="1246" y="183" width="47" height="34" fill="#1d2b27"/>
+ <g class="pcbtext"><text x="1098" y="139">OUT+</text><text x="1098" y="219">OUT−</text><text x="1254" y="151">IN+</text><text x="1254" y="238">IN−</text></g>
+ <text x="1199" y="84" text-anchor="middle" class="h">MP1584 · 24 → 5 V</text>
+ <text x="1062" y="285" class="s">OUT+ настроить на 5,0 V до подключения</text>
+</g>
+<g id="supply"><rect x="1510" y="92" width="252" height="160" rx="10" fill="#dce0e3" stroke="#54636d" stroke-width="3"/>
+ <text x="1645" y="126" text-anchor="middle" class="h">Источник 24 V DC</text><text x="1545" y="177" class="pin">+24 V</text><text x="1545" y="230" class="pin">0 V</text>
+ <path d="M1580 239H1745M1580 232H1745" stroke="#98a5af" stroke-width="4"/>
+</g>
+<g id="valves">
+ <g><rect x="1552" y="357" width="173" height="150" rx="10" fill="#edf2f5" stroke="#354550" stroke-width="2"/><rect x="1603" y="371" width="77" height="73" rx="6" fill="#283840"/><rect x="1588" y="444" width="107" height="42" rx="7" fill="#c8a14b" stroke="#8c6f2e" stroke-width="2"/><path d="M1570 390H1603M1680 425H1710" class="line"/><text x="1642" y="420" text-anchor="middle" font-size="17" style="fill:white">24 V DC</text><text x="1579" y="382" class="pin">+</text><text x="1689" y="416" class="pin">−</text><text x="1640" y="337" text-anchor="middle" class="h">Клапан 1</text></g>
+ <g><rect x="1552" y="562" width="173" height="150" rx="10" fill="#edf2f5" stroke="#354550" stroke-width="2"/><rect x="1603" y="576" width="77" height="73" rx="6" fill="#283840"/><rect x="1588" y="649" width="107" height="42" rx="7" fill="#c8a14b" stroke="#8c6f2e" stroke-width="2"/><path d="M1570 590H1603M1680 630H1710" class="line"/><text x="1642" y="625" text-anchor="middle" font-size="17" style="fill:white">24 V DC</text><text x="1579" y="582" class="pin">+</text><text x="1689" y="621" class="pin">−</text><text x="1640" y="542" text-anchor="middle" class="h">Клапан 2 (опция)</text></g>
+ <text x="1537" y="745" class="s">«+» и «−» — выводы катушки,</text><text x="1537" y="768" class="s">не корпус и не газовые штуцеры.</text>
+</g>
+<!-- Every conductor has explicit node endpoints. White underlay marks unjoined crossings. -->
+<g class="wire conductors" stroke-width="5">
+ <path data-from="PSU_PLUS" data-to="BUCK_IN_PLUS" d="M1510 150H1310" stroke="#e22a2a"/>
+ <path data-from="PSU_ZERO" data-to="BUCK_IN_MINUS" d="M1510 210H1310" stroke="#1778b5"/>
+ <path data-from="PSU_PLUS" data-to="COM1_COM2" d="M1420 150V550H1340M1420 390H1340" stroke="#e22a2a"/>
+ <path data-from="PSU_ZERO" data-to="VALVE_NEGATIVES" d="M1510 210H1773V630H1710M1773 425H1710" stroke="#1778b5"/>
+ <path data-from="BUCK_OUT_MINUS" data-to="RELAY_GND" d="M1090 210H975V630H1040" stroke="#1778b5"/>
+ <path data-from="BUCK_OUT_PLUS" data-to="RELAY_JD_VCC" d="M1090 130H940V580H1040" stroke="#e22a2a"/>
+ <path data-from="ARDUINO_5V" data-to="RELAY_VCC" d="M730 580H870V312H1018V395H1040" stroke="#d93838"/>
+ <path data-from="ARDUINO_D4" data-to="RELAY_IN1" d="M730 480H900V440H1040" stroke="#23a344"/>
+ <path data-from="ARDUINO_D5" data-to="RELAY_IN2" d="M730 530H920V485H1040" stroke="#e89513"/>
+ <path data-from="NO1" data-to="VALVE1_PLUS" d="M1340 430H1490V390H1570" stroke="#d95519"/>
+ <path data-from="NO2" data-to="VALVE2_PLUS" d="M1340 590H1570" stroke="#d95519"/>
+ <path data-from="ARDUINO_D8" data-to="BNC_START_CENTER" d="M730 380H800V820H285V815H245" stroke="#b727ca"/>
+ <path data-from="ARDUINO_D2" data-to="D2_NODE" d="M730 430H840V960H500" stroke="#7844b3"/>
+ <path data-from="BNC_DONE_CENTER" data-to="R1_INPUT" d="M245 960H380" stroke="#7844b3"/>
+ <path data-from="R1_OUTPUT" data-to="D2_NODE" d="M460 960H500" stroke="#7844b3"/>
+ <path data-from="D2_NODE" data-to="R2_INPUT" d="M500 960V985" stroke="#182330"/>
+ <path data-from="R2_OUTPUT" data-to="TTL_GND" d="M500 1025V1060" stroke="#182330"/>
+ <path data-from="ARDUINO_GND" data-to="TTL_GND" d="M730 630H780V1060H245" stroke="#182330"/>
+ <path data-from="BNC_START_SHIELD" data-to="TTL_GND" d="M245 840H300V1060" stroke="#182330"/>
+ <path data-from="BNC_DONE_SHIELD" data-to="TTL_GND" d="M245 985H270V1060" stroke="#182330"/>
+</g>
+<!-- Nodes are labelled identically to the verified pin table. -->
+<g><use href="#terminal" x="730" y="380"/><use href="#terminal" x="730" y="430"/><use href="#terminal" x="730" y="480"/><use href="#terminal" x="730" y="530"/><use href="#terminal" x="730" y="580"/><use href="#terminal" x="730" y="630"/>
+ <use href="#terminal" x="1040" y="395"/><use href="#terminal" x="1040" y="440"/><use href="#terminal" x="1040" y="485"/><use href="#terminal" x="1040" y="580"/><use href="#terminal" x="1040" y="630"/>
+ <use href="#screw" x="1340" y="390"/><use href="#screw" x="1340" y="430"/><use href="#screw" x="1340" y="470"/><use href="#screw" x="1340" y="550"/><use href="#screw" x="1340" y="590"/><use href="#screw" x="1340" y="630"/>
+ <use href="#screw" x="1090" y="130"/><use href="#screw" x="1090" y="210"/><use href="#screw" x="1310" y="150"/><use href="#screw" x="1310" y="210"/><use href="#screw" x="1510" y="150"/><use href="#screw" x="1510" y="210"/>
+ <use href="#terminal" x="1570" y="390"/><use href="#terminal" x="1710" y="425"/><use href="#terminal" x="1570" y="590"/><use href="#terminal" x="1710" y="630"/>
+</g>
+<g stroke="#182330" stroke-width="2"><circle cx="1420" cy="150" r="5" fill="#e22a2a"/><circle cx="1420" cy="390" r="5" fill="#e22a2a"/><circle cx="1510" cy="210" r="5" fill="#1778b5"/><circle cx="1773" cy="425" r="5" fill="#1778b5"/><circle cx="500" cy="960" r="6" fill="#7844b3"/><circle cx="500" cy="1060" r="5"/><circle cx="300" cy="1060" r="5"/><circle cx="270" cy="1060" r="5"/></g>
+<g id="ttl-interface">
+ <rect x="30" y="767" width="165" height="91" rx="9" fill="#eef5fa" stroke="#304656" stroke-width="2"/><text x="112" y="798" text-anchor="middle" class="h">ЯМР START</text><text x="112" y="829" text-anchor="middle" class="t">TTL IN</text>
+ <use href="#bnc" x="245" y="815"/><circle cx="245" cy="815" r="5" fill="#b727ca"/><circle cx="245" cy="840" r="5" fill="#182330"/>
+ <text x="333" y="795" class="t">D8 → ЯМР · 5 V, 5 мс · BNC 4 м</text><text x="320" y="868" class="s">Экран → GND Arduino</text>
+ <rect x="30" y="913" width="165" height="91" rx="9" fill="#eef5fa" stroke="#304656" stroke-width="2"/><text x="112" y="944" text-anchor="middle" class="h">ЯМР DONE</text><text x="112" y="975" text-anchor="middle" class="t">TTL OUT</text>
+ <use href="#bnc" x="245" y="960"/><circle cx="245" cy="960" r="5" fill="#7844b3"/><circle cx="245" cy="985" r="5" fill="#182330"/>
+ <rect x="380" y="950" width="80" height="20" rx="4" fill="#e9d5a7" stroke="#553d26" stroke-width="2"/><path d="M395 951V969M411 951V969M427 951V969M445 951V969" stroke="#a14c1f" stroke-width="5"/>
+ <text x="420" y="932" text-anchor="middle" class="pin">R1 · 1 кОм</text><text x="600" y="939" class="pin">→ D2</text>
+ <rect x="490" y="985" width="20" height="40" rx="3" fill="#e9d5a7" stroke="#553d26" stroke-width="2"/><path d="M491 995H509M491 1011H509" stroke="#a14c1f" stroke-width="5"/>
+ <text x="527" y="1011" class="pin">R2 · 10 кОм</text><text x="320" y="907" class="s">TTL 0–5 V · BNC 4 м</text>
+</g>
+<rect x="865" y="836" width="905" height="229" rx="14" fill="#fffaf1" stroke="#df9225" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="892" y="869" class="h">Рекомендуемая защита катушек (если нет встроенной)</text>
+<text x="892" y="899" class="s">Диод параллельно каждой катушке, непосредственно у клапана.</text>
+<path d="M1130 931H1195Q1200 905 1210 931Q1220 905 1230 931Q1240 905 1250 931Q1260 905 1270 931H1330V999H1130Z" class="line"/>
+<path d="M1130 999H1194M1245 999H1330" stroke="#fffaf1" stroke-width="8"/><path d="M1240 984L1210 999 1240 1014Z" fill="#182330"/><path d="M1205 982V1016M1130 999H1205M1240 999H1330" class="line"/>
+<circle cx="1130" cy="931" r="5" fill="white" stroke="#182330" stroke-width="2"/><circle cx="1330" cy="931" r="5" fill="white" stroke="#182330" stroke-width="2"/>
+<text x="891" y="940" class="t">NO → «+» катушки</text><text x="1355" y="940" class="t">«−» катушки → 0 V</text><text x="1317" y="1029" text-anchor="middle" class="s">Полоска (катод) → к плюсу; тип диода — по току катушки.</text>
+<rect x="867" y="1081" width="903" height="43" rx="8" fill="#fff1ef" stroke="#bd4b46" stroke-width="2"/>
+<text x="1318" y="1110" text-anchor="middle" class="pin">GND Arduino и GND реле / MP1584 / 24 V НЕ соединять</text>
+<text x="30" y="1110" class="foot">Для оптопарного модуля с раздельными JD-VCC/VCC.</text><text x="30" y="1138" class="foot">Положение клапана зависит от его типа, не от подписи NO на реле.</text>
+</svg>
