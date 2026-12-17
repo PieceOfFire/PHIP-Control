@@ -92,3 +92,9 @@ USB, экраны и защитное заземление оборудован�
 Источники: [MPS MP1584](https://www.monolithicpower.com/en/products/power-management/switching-converters-controllers/step-down-buck/converters/mp1584.html),
 [Arduino Uno](https://docs.arduino.cc/hardware/uno-rev3),
 [OMRON: подавление выбросов индуктивной нагрузки](https://www.ia.omron.com/support/faq/answer/36/faq02804/index.html).
+
+## Иллюстрация из диплома
+
+[Схема устройства из диплома (PNG)](controller_from_thesis.png) показывает
+другой вариант питания релейного модуля. Для сборки с раздельным питанием
+JD-VCC и VCC используйте [монтажную схему](wiring_diagram.png) и таблицы выше.
