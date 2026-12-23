@@ -46,6 +46,26 @@ class ExperimentStartTests(unittest.TestCase):
             runner.assert_not_called()
         app.service.submit.assert_not_called()
 
+    def test_mixed_units_start_with_console_warning_and_unconverted_setpoints(self):
+        from dataclasses import replace
+        app = self.prepare()
+        app._update_devices([replace(test_manual_controls.device(), unit="mln/min"),
+                             replace(test_manual_controls.device("MFC-B"), unit="mls/min")])
+        app.plan_vars["start"].set("10")
+        app.plan_vars["stop"].set("20")
+        with patch("bronkhorst_gui.messagebox.askyesno", return_value=True), \
+             patch("bronkhorst_gui.ExperimentRunner") as runner:
+            app._start_experiment()
+            runner.return_value.start.assert_called_once()
+            first = runner.call_args.args[1][0]
+            self.assertEqual((first.h2_flow, first.alkene_flow), (8, 2))
+        warnings = [line for line in app._connection_log_lines if "Разные единицы" in line]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("mln/min", warnings[0])
+        self.assertIn("mls/min", warnings[0])
+        self.assertIn("без пересчёта", warnings[0])
+        self.assertTrue(app._console_line_visible(warnings[0]))
+
     def test_unready_arduino_still_blocks_start(self):
         app = self.prepare()
         app.arduino.ready = False
@@ -67,11 +87,13 @@ class ExperimentStartTests(unittest.TestCase):
             runner.assert_not_called()
             self.assertEqual(warning.call_args.args[0], "Подключение Arduino")
 
-    def test_capacity_and_read_only_mode_still_block_start(self):
+    def test_capacity_and_unread_profile_still_block_start(self):
         app = self.prepare()
-        for scenario in ("overcapacity", "read-only"):
+        from dataclasses import replace
+        for scenario in ("overcapacity", "unread-profile"):
             with self.subTest(scenario=scenario), patch("bronkhorst_gui.ExperimentRunner") as runner:
-                app.device_modes["MFC-A"] = "Set flow" if scenario == "overcapacity" else "Read flow"
+                if scenario == 'unread-profile':
+                    app._update_devices([replace(app.devices['MFC-A'], fluidset_index=None)])
                 app.plan_vars["stop"].set("200" if scenario == "overcapacity" else "10")
                 app._start_experiment()
                 runner.assert_not_called()

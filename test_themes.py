@@ -23,7 +23,7 @@ class ThemeSettingsTests(unittest.TestCase):
             loaded = ConfigStore(path)
             self.assertEqual(loaded.theme, "light")
             self.assertEqual(loaded.experiment, {"t1": 100})
-            self.assertEqual(loaded.gas_cylinders, {"A": {"remaining_l": 5}})
+            self.assertNotIn("gas_cylinders", loaded.raw)
             self.assertFalse(path.with_suffix(".json.tmp").exists())
 
     def test_invalid_or_legacy_setting_defaults_to_dark(self):

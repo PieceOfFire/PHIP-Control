@@ -21,7 +21,7 @@ class PortableSettingsTests(unittest.TestCase):
             exe = Path(temporary) / "PHIPControl.exe"
             with patch.object(app_runtime.sys, "frozen", True, create=True), \
                     patch.object(app_runtime.sys, "executable", str(exe)):
-                self.assertEqual(app_runtime.default_config_path(), exe.with_name("config.json"))
+                self.assertEqual(app_runtime.default_config_path(), exe.resolve().with_name("config.json"))
                 path = app_runtime.prepare_portable_config(app_runtime.default_config_path())
                 settings = json.loads(path.read_text(encoding="utf-8"))
                 self.assertEqual(settings["arduino"]["port"], "")

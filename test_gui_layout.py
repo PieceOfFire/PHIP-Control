@@ -55,7 +55,7 @@ class WorkbenchLayoutTests(unittest.TestCase):
         panel = self.app.form_panels[0].content
         self.assertIs(self.app.arduino_frame.master, panel)
         sections = panel.pack_slaves()
-        self.assertEqual(sections[-2].cget("text"), "Настройки выбранного прибора")
+        self.assertEqual(sections[-2].cget("text"), "Подключённые приборы")
         self.assertIs(sections[-1], self.app.arduino_frame)
         self.assertFalse(hasattr(self.app, "manual_arduino_port_box"))
         for mode in ("manual", "automatic-arduino", "automatic-arduino-valves"):
@@ -91,8 +91,8 @@ class WorkbenchLayoutTests(unittest.TestCase):
         self.app.arduino.submit = Mock()
         with patch("bronkhorst_gui.list_ports.comports", return_value=[SimpleNamespace(device="COM_TEST", vid=123)]):
             self.app._update_available_ports()
-        self.assertEqual(tuple(self.app.arduino_port_box.cget("values")), ("COM_TEST",))
-        self.assertEqual(self.app.arduino_port_var.get(), "COM_TEST")
+        self.assertEqual(tuple(self.app.arduino_port_box.cget("values")), ("Автоматически", "COM_TEST"))
+        self.assertEqual(self.app.arduino_port_var.get(), "Автоматически")
         self.app.arduino.submit.assert_not_called()
 
     def test_manual_panel_has_link_to_the_shared_connection_tab(self):

@@ -123,18 +123,18 @@ class GasBalanceTests(unittest.TestCase):
         self.assertEqual(GasInventory(inventory.records).records, inventory.records)
         self.assertEqual(GasInventory({"bad": {"remaining_l": 1}}).records, {})
 
-    def test_atomic_config_save_preserves_unrelated_settings(self):
+    def test_legacy_stock_is_removed_from_config_without_losing_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
-            path.write_text(json.dumps({"roles": {"A": "H2"}, "other": 123}), encoding="utf8")
+            path.write_text(json.dumps({"roles": {"A": "H2"}, "other": 123,
+                                       "gas_cylinders": {"A": {"remaining_l": 123}}}), encoding="utf8")
             store = ConfigStore(path)
-            inventory = GasInventory()
-            inventory.set_cylinder("A", "H2", 10, 100)
-            store.save_gas_cylinders(inventory.records)
+            store.save_theme("light")
             saved = ConfigStore(path)
             self.assertEqual(saved.raw["other"], 123)
             self.assertEqual(saved.roles, {"A": "H2"})
-            self.assertEqual(saved.gas_cylinders, inventory.records)
+            self.assertNotIn("gas_cylinders", saved.raw)
+            self.assertNotIn("gas_cylinders", json.loads(path.read_text(encoding="utf8")))
             self.assertFalse(path.with_suffix(".json.tmp").exists())
 
 
@@ -149,8 +149,14 @@ class GasUITests(unittest.TestCase):
         app.store.save_gas_cylinders = Mock()
         app._save_cylinder()
         self.assertEqual(app.gas_inventory.records["MFC-A"]["gas"], "H2")
-        app.store.save_gas_cylinders.assert_called_once()
+        app.store.save_gas_cylinders.assert_not_called()
         app.service.submit.assert_not_called()
+
+    def test_stock_from_legacy_config_is_not_loaded_in_new_session(self):
+        app = self.app
+        app.store.gas_cylinders = {"MFC-A": {"gas": "H2", "remaining_l": 123}}
+        app._init_gas_inventory()
+        self.assertFalse(app.gas_inventory.records)
 
     def test_poll_keeps_unsaved_cylinder_input(self):
         app = self.app

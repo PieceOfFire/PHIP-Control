@@ -15,7 +15,7 @@ def main():
     store = SimpleNamespace(
         serial={"timeout_s": 0.4}, discovery={"include_non_usb": False}, roles={},
         device_modes={}, fluid_profiles={}, experiment={},
-        save_experiment=Mock(), save_arduino=Mock(), save_role=Mock(), save_device_mode=Mock(), save_gas_cylinders=Mock(), save_theme=Mock(),
+        save_experiment=Mock(), save_arduino=Mock(), save_role_overrides=Mock(), save_theme=Mock(),
     )
     with patch.object(SerialService, "start"), patch.object(ArduinoNMRService, "start"), \
             patch.object(GasLineApp, "_refresh_available_ports"):
@@ -31,12 +31,12 @@ def main():
     app.operation_mode.set(args.mode)
     if args.demo:
         devices = [DeviceInfo("DEMO-01", "Synthetic MFC", "DEMO1", 128, 500, "ml/min", 80.12, "H2", fluidset_index=0, setpoint_flow=80),
-                   DeviceInfo("DEMO-02", "Synthetic MFC", "DEMO2", 128, 100, "ml/min", 19.97, "Alkene", fluidset_index=1, setpoint_flow=20)]
+                   DeviceInfo("DEMO-02", "Synthetic MFC", "DEMO2", 128, 100, "ml/min", 19.97, "C2H4", fluidset_index=1, setpoint_flow=20)]
         app.roles = {"DEMO-01": "H2", "DEMO-02": "Alkene"}
         app.device_modes = {device.serial_number: "Set flow" for device in devices}
         app._update_devices(devices)
         app.gas_inventory.set_cylinder("DEMO-01", "H2", 10, 50)
-        app.gas_inventory.set_cylinder("DEMO-02", "Alkene", 5, 20)
+        app.gas_inventory.set_cylinder("DEMO-02", "C2H4", 5, 20)
         app.expected_spectrum_var.set("20")
         app.plan_mode_var.set("custom")
         app.custom_flows_var.set("100 110 110 110 120")

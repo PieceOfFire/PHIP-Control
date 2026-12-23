@@ -118,7 +118,7 @@ def main():
     for name in ("bronkhorst_gui.py", "bronkhorst_ui.py", "app_help.py", "app_identity.py", "app_runtime.py",
                  "cycle_progress.py", "experiment_cycle.py", "experiment_widgets.py", "launch_phip.py",
                  "deployment_check.py", "config.example.json", "tools/build_windows.py",
-                 "gas_inventory.py", "gas_inventory_ui.py", "theme.py",
+                 "gas_inventory.py", "gas_inventory_ui.py", "theme.py", "connection_helpers.py", "connection_table.py",
                  "assets/phip_control.ico", "assets/phip_control.png", "assets/valve_cycle.png",
                  "docs/WINDOWS_PORTABLE_RU.txt", "docs/CH340_DRIVER_RU.txt",
                  "docs/licenses/pyserial-LICENSE.txt", "docs/licenses/Tcl-license.terms",

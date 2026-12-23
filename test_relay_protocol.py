@@ -136,7 +136,7 @@ class RelayShutdownTests(unittest.TestCase):
         self.app._operation_mode_changed()
         self.assertEqual(str(self.app.relay_selection_box.cget("state")), "readonly")
         self.app.relay_selection_var.set("2")
-        self.assertIn("D4 → IN1 всегда HIGH", self.app.relay_wiring_var.get())
+        self.assertEqual("D4 → IN1; D5 → IN2", self.app.relay_wiring_var.get())
         self.app.store.save_experiment = Mock()
         self.app._save_experiment_design()
         self.assertEqual(self.app.store.save_experiment.call_args.args[0]["relay_mask"], 2)

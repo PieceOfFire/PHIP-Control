@@ -1,6 +1,5 @@
 """Tk integration for the gas inventory; no hardware writes."""
 
-import time
 import tkinter as tk
 from tkinter import messagebox
 
@@ -10,7 +9,7 @@ from experiment_cycle import ExperimentTimeEstimate
 
 class GasInventoryUI:
     def _init_gas_inventory(self):
-        self.gas_inventory = GasInventory(getattr(self.store, "gas_cylinders", {}))
+        self.gas_inventory = GasInventory()
         self.cylinder_vars = {key: tk.StringVar(self, value=value) for key, value in
                               (("volume_l", ""), ("pressure_bar_g", ""), ("temperature_c", "20"), ("flow_reference_c", "20"))}
         self.cylinder_device_var = tk.StringVar(self, value="Выберите прибор в таблице профилей")
@@ -18,7 +17,6 @@ class GasInventoryUI:
         self.gas_status_var = tk.StringVar(self, value="Прогноз появится после подключения MFC")
         self.gas_totals_var = tk.StringVar(self, value="За опыт: 0.00 л")
         self._cylinder_selected = None
-        self._gas_last_save = 0
         self._gas_run_prediction = None
         self._gas_run_nmr_known = False
 
@@ -54,26 +52,10 @@ class GasInventoryUI:
             if serial in self.gas_inventory.records and not messagebox.askyesno("Обновить запас", "Заменить текущий остаток расчётом по введённым объёму и давлению?"):
                 return
             self.gas_inventory.set_cylinder(serial, device.fluid_name, **values)
-            self._save_gas_inventory(force=True)
             self._load_cylinder()
             self._refresh_gas_panel()
         except (ValueError, OSError) as exc:
             messagebox.showwarning("Параметры баллона", str(exc))
-
-    def _save_gas_inventory(self, force=False):
-        inventory = self.gas_inventory
-        if not inventory.dirty or (not force and time.monotonic() - self._gas_last_save < 5):
-            return
-        try:
-            self.store.save_gas_cylinders(inventory.records)
-            inventory.dirty = False
-            self._gas_persistence_error = ""
-            self._gas_last_save = time.monotonic()
-        except (OSError, AttributeError) as exc:
-            self._gas_persistence_error = "Не удалось сохранить остаток газа: " + str(exc)
-            self.gas_status_var.set(self._gas_persistence_error)
-            # Rate-limit retries; leave dirty so a terminal/close retries again.
-            self._gas_last_save = time.monotonic()
 
     def _gas_prediction(self):
         if self.gas_inventory.running and self._gas_run_prediction is not None:
@@ -89,8 +71,6 @@ class GasInventoryUI:
             warnings = [] if nmr_known else ["План: только выдержки — задайте время спектра, чтобы учесть ЯМР."]
         except (ValueError, TypeError):
             prediction, warnings = {}, ["Для прогноза проверьте MFC, единицы потока и план."]
-        if getattr(self, "_gas_persistence_error", ""):
-            warnings.append(self._gas_persistence_error)
         serials = set(self.devices) | set(self.gas_inventory.used)
         for old in self.gas_tree.get_children():
             if old not in serials:

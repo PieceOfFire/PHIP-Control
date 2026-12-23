@@ -12,7 +12,7 @@ from theme import ACCENT
 
 
 def device(serial="MFC-A", port="COM_TEST_A"):
-    return DeviceInfo(serial, "Test MFC", port, 128, 100, "mls/min", 3.63306, "H2", fluidset_index=0, setpoint_flow=0)
+    return DeviceInfo(serial, "Test MFC", port, 128, 100, "mls/min", 3.63306, "C2H4" if serial == "MFC-B" else "H2", fluidset_index=0, setpoint_flow=0)
 
 
 class TelemetryTests(unittest.TestCase):
@@ -65,6 +65,8 @@ class ManualControlsTests(unittest.TestCase):
             # No hardware worker is started in these GUI tests.
             self.app.runner = None
             self.app.profile_change_pending = False
+            self.app.mfc_connecting = False
+            self.app.arduino_connecting = False
             self.app._close()
 
     def test_cards_follow_connected_devices_and_keep_typed_input(self):
@@ -81,8 +83,9 @@ class ManualControlsTests(unittest.TestCase):
         self.assertEqual(str(first_card.entry.cget("state")), "normal")
         self.app.device_modes["MFC-A"] = "Read flow"
         self.app._update_devices([device(), device("MFC-B", "COM_TEST_B")])
-        self.assertEqual(str(first_card.entry.cget("state")), "disabled")
-        self.assertIn("чтение потока", first_card.gas_var.get())
+        self.assertEqual(str(first_card.entry.cget("state")), "normal")
+        self.assertIn("управление потоком", first_card.gas_var.get())
+        self.assertEqual(self.app.device_modes['MFC-A'], 'Set flow')
         self.app.device_modes["MFC-A"] = "Set flow"
         self.app._update_devices([device(), device("MFC-B", "COM_TEST_B")])
         self.app.update_idletasks()
@@ -211,14 +214,11 @@ class ManualControlsTests(unittest.TestCase):
         self.assertEqual(self.app.arduino_frame.winfo_manager(), "pack")
         self.assertEqual(self.app.auto_controls.winfo_manager(), "")
 
-    def test_translated_mode_choice_keeps_internal_value(self):
+    def test_mode_choice_is_removed_and_roles_are_in_table(self):
         self.app._update_devices([device()])
-        box = self.app.device_mode_box
-        box.display.set("Чтение потока")
-        box.event_generate("<<ComboboxSelected>>")
-        self.assertEqual(self.app.device_mode_var.get(), "Read flow")
-        self.app.device_mode_var.set("Set flow")
-        self.assertEqual(box.display.get(), "Управление потоком")
+        self.assertFalse(hasattr(self.app, 'device_mode_box'))
+        self.assertFalse(hasattr(self.app, 'role_device_box'))
+        self.assertIn('MFC-A', self.app.role_cells.cells)
 
     def test_experiment_telemetry_and_recent_log(self):
         self.app._update_devices([device()])

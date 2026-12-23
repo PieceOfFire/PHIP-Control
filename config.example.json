@@ -38,8 +38,8 @@
     "t4": 0
   },
   "roles": {},
+  "role_overrides": {},
   "device_modes": {},
   "theme": "dark",
-  "fluid_profiles": {},
-  "gas_cylinders": {}
+  "fluid_profiles": {}
 }

@@ -5,11 +5,12 @@ from tkinter import font as tkfont, ttk
 from experiment_cycle import OPERATION_LABELS, RELAY_SELECTION_LABELS
 from app_help import InfoPanel
 from experiment_widgets import CycleProgressBar, PlanOverview
+from connection_helpers import AUTO_PORT
+from connection_table import RoleCells
 import theme as colors
 
 
-ROLE_LABELS = {"Unassigned": "Не назначена", "H2": "Водород (H₂)", "Alkene": "Алкен", "Other": "Другой газ"}
-MODE_LABELS = {"Read flow": "Чтение потока", "Set flow": "Управление потоком"}
+ROLE_LABELS = {"Unassigned": "Не определена", "H2": "Водород (H₂)", "Alkene": "Углеводород", "Other": "Иное"}
 
 
 def configure_style(root, name="dark"):
@@ -402,10 +403,6 @@ def build_arduino_connection(app, parent):
     app.arduino_frame = section(parent, "Arduino · ЯМР и клапаны")
     actions = ttk.Frame(app.arduino_frame)
     actions.pack(fill="x")
-    ttk.Label(actions, text="COM-порт").pack(side="left", padx=(0, 8))
-    app.arduino_port_box = ttk.Combobox(actions, textvariable=app.arduino_port_var, width=14, state="readonly")
-    app.arduino_port_box.pack(side="left", padx=(0, 12))
-    ttk.Button(actions, text="Обновить", command=app._update_available_ports).pack(side="left")
     app.arduino_connect_button = ttk.Button(actions, text="Подключить Arduino", style="Primary.TButton", command=app._connect_arduino)
     app.arduino_connect_button.pack(side="left", padx=8)
     app.arduino_disconnect_button = ttk.Button(actions, text="Отключить", command=app._disconnect_arduino)
@@ -423,13 +420,16 @@ def build_arduino_connection(app, parent):
     app.arduino_details_checkbutton = ttk.Checkbutton(settings, text="Параметры связи и распиновка", variable=app.arduino_details_var, command=toggle_details)
     app.arduino_details_checkbutton.pack(anchor="w")
     app.arduino_setting_entries = []
-    for row, (label, variable) in enumerate((("Скорость, бод", app.arduino_baudrate_var), ("Тайм-аут ЯМР, с", app.arduino_timeout_var))):
+    ttk.Label(app.arduino_details_frame, text="Порт Arduino").grid(row=0, column=0, sticky="w", padx=(0, 12), pady=2)
+    app.arduino_port_box = ttk.Combobox(app.arduino_details_frame, textvariable=app.arduino_port_var, values=(AUTO_PORT,), width=18, state="readonly")
+    app.arduino_port_box.grid(row=0, column=1, sticky="w", pady=2)
+    for row, (label, variable) in enumerate((("Скорость, бод", app.arduino_baudrate_var), ("Тайм-аут ЯМР, с", app.arduino_timeout_var)), start=1):
         ttk.Label(app.arduino_details_frame, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=2)
         entry = ttk.Entry(app.arduino_details_frame, textvariable=variable, width=14)
         entry.grid(row=row, column=1, sticky="w", pady=2)
         app.arduino_setting_entries.append(entry)
-    note(app.arduino_details_frame, "D8 → ЯМР · TTL 5 мс; D2 ← ЯМР").grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-    note(app.arduino_details_frame, variable=app.relay_wiring_var).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+    note(app.arduino_details_frame, "D8 → ЯМР · TTL 5 мс; D2 ← ЯМР").grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+    note(app.arduino_details_frame, variable=app.relay_wiring_var).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
 
 def build_interface(app):
@@ -471,60 +471,47 @@ def build_interface(app):
         app.form_panels.append(scroll)
     connection, calibration, experiment = [panel.content for panel in app.form_panels]
 
-    connect = section(connection, "Подключить расходомер")
-    ttk.Label(connect, text="COM-порт").pack(side="left", padx=(0, 8))
-    app.available_port_box = ttk.Combobox(connect, textvariable=app.available_port_var, state="readonly", width=12)
-    app.available_port_box.pack(side="left", padx=(0, 12))
-    ttk.Button(connect, text="Обновить", command=app._update_available_ports).pack(side="left")
-    ttk.Button(connect, text="Подключить", style="Primary.TButton", command=app._connect_selected_port).pack(side="left", padx=8)
-    ttk.Button(connect, text="Отключить", command=app._disconnect_selected_port).pack(side="left")
+    connect = section(connection, "Расходомеры")
+    actions = ttk.Frame(connect)
+    actions.pack(fill="x")
+    ttk.Label(actions, text="COM-порт MFC").pack(side="left", padx=(0, 8))
+    app.mfc_port_box = ttk.Combobox(actions, textvariable=app.available_port_var, state="readonly", width=16)
+    app.mfc_port_box.pack(side="left", padx=(0, 8))
+    app.mfc_refresh_button = ttk.Button(actions, text="Обновить", command=app._update_available_ports)
+    app.mfc_refresh_button.pack(side="left", padx=(0, 8))
+    app.mfc_connect_button = ttk.Button(actions, text="Подключить MFC", style="Primary.TButton", command=app._connect_selected_mfc)
+    app.mfc_connect_button.pack(side="left", padx=(0, 8))
+    app.mfc_disconnect_button = ttk.Button(actions, text="Отключить выбранный", command=app._disconnect_selected_port)
+    app.mfc_disconnect_button.pack(side="left")
+    note(connect, variable=app.mfc_status_var).pack(fill="x", pady=(6, 0))
     devices = section(connection, "Подключённые приборы")
-    app.tree = table(devices, [("serial", "Серийный номер", 155), ("role", "Роль", 130), ("mode", "Режим", 185), ("port", "Порт", 80), ("address", "Протокол", 90), ("model", "Модель", 225), ("capacity", "Диапазон", 155), ("measured", "Текущий поток", 155)])
-    app.tree.configure(displaycolumns=("serial", "port", "measured", "capacity", "role", "mode"))
+    app.tree = table(devices, [("serial", "Серийный номер", 155), ("role", "Роль", 205), ("gas", "Газ", 110), ("port", "Порт", 80), ("address", "Протокол", 90), ("model", "Модель", 225), ("capacity", "Диапазон", 155), ("measured", "Текущий поток", 155)])
+    app.tree.configure(displaycolumns=("serial", "port", "gas", "measured", "capacity", "role"))
     app.tree.heading("serial", text="Прибор")
-    for key, width in (("serial", 140), ("port", 70), ("measured", 140), ("capacity", 130), ("role", 120), ("mode", 165)):
+    for key, width in (("serial", 140), ("port", 70), ("gas", 100), ("measured", 140), ("capacity", 130), ("role", 205)):
         app.tree.column(key, width=width, minwidth=width)
     app.tree.bind("<<TreeviewSelect>>", app._select_connection_device)
+    app.role_cells = RoleCells(app.tree, ROLE_LABELS, app._set_device_role)
     app.devices_empty_label = note(devices, "Нет подключённых приборов")
     app.devices_empty_label.pack(anchor="w", pady=(4, 0))
-    selected = section(connection, "Настройки выбранного прибора")
-    ttk.Label(selected, text="Прибор").grid(row=0, column=0, sticky="w", pady=5)
-    app.role_device_box = ttk.Combobox(selected, textvariable=app.role_device_var, state="disabled", width=24)
-    app.role_device_box.grid(row=0, column=1, sticky="w", padx=12, pady=5)
-    app.role_device_box.bind("<<ComboboxSelected>>", app._load_role)
-    app.device_detail_var = tk.StringVar(app)
-    note(selected, variable=app.device_detail_var).grid(row=3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
-    ttk.Label(selected, text="Роль в смеси").grid(row=1, column=0, sticky="w", pady=5)
-    ChoiceBox(selected, app.role_var, ROLE_LABELS, state="readonly", width=24).grid(row=1, column=1, padx=12, pady=5)
-    ttk.Button(selected, text="Сохранить роль", command=app._save_role).grid(row=1, column=2, sticky="w")
-    ttk.Label(selected, text="Режим MFC").grid(row=2, column=0, sticky="w", pady=5)
-    app.device_mode_box = ChoiceBox(selected, app.device_mode_var, MODE_LABELS, state="disabled", width=24)
-    app.device_mode_box.grid(row=2, column=1, padx=12, pady=5)
-    ttk.Button(selected, text="Сохранить режим", command=app._save_device_mode).grid(row=2, column=2, sticky="w")
     build_arduino_connection(app, connection)
 
     overview = section(calibration, "Газовые профили приборов")
     app.calibration_tree = table(overview, [("serial", "Прибор", 145), ("port", "Порт", 80), ("gas", "Газ", 95), ("fluidset", "Профиль", 80), ("inlet", "Вход, бар(a)", 120), ("outlet", "Выход, бар(a)", 120), ("temperature", "T, °C", 90), ("reference", "Опорное, бар(a)", 140), ("capacity", "Диапазон", 155)], height=4)
     app.calibration_tree.bind("<<TreeviewSelect>>", app._select_calibration_device)
-    conditions = section(calibration, "Активный профиль · данные из прибора")
-    note(conditions, variable=app.fluid_conditions_var, style="Status.TLabel").pack(fill="x", pady=(0, 12))
-    fields = ttk.Frame(conditions)
-    fields.pack(fill="x")
-    for i, (label, variable) in enumerate((("Газ из активного профиля", app.profile_gas_var), ("Давление на входе, бар(a)", app.inlet_pressure_var), ("Давление на выходе, бар(a)", app.outlet_pressure_var), ("Температура газа, °C", app.fluid_temperature_var), ("Опорное давление, бар(a)", app.reference_pressure_var))):
-        cell = ttk.Frame(fields, padding=(0, 0, 12, 6))
-        cell.grid(row=i // 2, column=i % 2, sticky="ew")
-        fields.columnconfigure(i % 2, weight=1, uniform="conditions")
-        ttk.Label(cell, text=label).pack(anchor="w", pady=(0, 5))
-        ttk.Label(cell, textvariable=variable).pack(fill="x")
-    selector = section(calibration, "Выбор записанного профиля")
-    buttons = ttk.Frame(selector)
+    profiles = section(calibration, "Профили выбранного прибора")
+    note(profiles, variable=app.fluid_conditions_var, style="Status.TLabel").pack(fill="x", pady=(0, 6))
+    app.profile_tree = table(profiles, [("slot", "Профиль", 75), ("gas", "Газ", 100), ("capacity", "Диапазон", 145), ("inlet", "Вход, бар(a)", 110), ("outlet", "Выход, бар(a)", 110), ("temperature", "T, °C", 75), ("reference", "Опорное, бар(a)", 130), ("state", "Состояние", 105)], height=8)
+    app.profile_bold_font = tkfont.Font(family="Segoe UI", size=9, weight="bold")
+    app.profile_tree.tag_configure("active", font=app.profile_bold_font)
+    app.profile_tree.bind("<<TreeviewSelect>>", app._select_profile)
+    buttons = ttk.Frame(profiles)
     buttons.pack(fill="x")
-    ttk.Label(buttons, text="Слот профиля (0–7)").pack(side="left", padx=(0, 12))
-    app.profile_choice = ttk.Combobox(buttons, textvariable=app.fluidset_var, values=tuple(str(i) for i in range(8)), width=8, state="disabled")
-    app.profile_choice.pack(side="left", padx=(0, 12))
+    app.read_profiles_button = ttk.Button(buttons, text="Прочитать все 8 слотов", command=app._read_profiles, state="disabled")
+    app.read_profiles_button.pack(side="left", padx=(0, 8))
     app.activate_profile_button = ttk.Button(buttons, text="Активировать профиль", command=app._activate_fluidset, state="disabled")
     app.activate_profile_button.pack(side="left")
-    note(selector, variable=app.profile_status_var).pack(fill="x", pady=(6, 0))
+    note(profiles, variable=app.profile_status_var).pack(fill="x", pady=(6, 0))
 
     cylinder = section(calibration, "Баллон выбранного прибора")
     app.cylinder_frame = cylinder
@@ -539,7 +526,6 @@ def build_interface(app):
         ttk.Entry(cell, textvariable=app.cylinder_vars[key], width=15).pack(fill="x")
     ttk.Button(cylinder, text="Записать начальный запас / заменить баллон", command=app._save_cylinder).pack(anchor="w", pady=(4, 6))
     note(cylinder, variable=app.cylinder_status_var).pack(fill="x")
-    note(cylinder, "Запас и расход: литры при 1 атм и 20 °C, оценка идеального газа. Остаток ниже 1 атм не учитывается. Опорную температуру потока проверьте по калибровке MFC (обычно s: 20 °C, n: 0 °C). Расход при закрытой программе не учитывается.", max_width=1000).pack(fill="x", pady=(6, 0))
 
     mode = ttk.Frame(experiment, padding=(10, 8))
     mode.pack(fill="x", pady=(0, 10))

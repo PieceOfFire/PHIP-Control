@@ -40,7 +40,8 @@ import propar
 import serial
 from serial.tools import list_ports
 
-from bronkhorst_ui import ROLE_LABELS, MODE_LABELS, build_interface, configure_style, refresh_experiment_presentation
+from bronkhorst_ui import ROLE_LABELS, build_interface, configure_style, refresh_experiment_presentation
+from connection_helpers import AUTO_PORT, candidate_ports, infer_gas_role
 from app_identity import APP_NAME, apply_window_icon, configure_taskbar_identity
 from app_runtime import default_config_path, prepare_portable_config
 from gas_inventory_ui import GasInventoryUI
@@ -127,6 +128,7 @@ class ServiceCommand:
     payload: dict[str, Any] | None = None
     done: threading.Event | None = None
     error: Exception | None = None
+    result: Any = None
 
 
 @dataclass
@@ -256,11 +258,8 @@ class ConfigStore:
         if not 0.5 <= self.discovery["scan_interval_s"] <= 120 or not 0.02 <= self.discovery["probe_timeout_s"] <= 5:
             raise ValueError("Invalid discovery timing")
         self.roles = {str(serial): str(role) for serial, role in self.raw.get("roles", {}).items() if str(role) in ROLES}
-        self.device_modes = {
-            str(serial): str(mode)
-            for serial, mode in self.raw.get("device_modes", {}).items()
-            if str(mode) in MFC_MODES
-        }
+        self.device_modes = {str(serial): "Set flow" for serial in self.raw.get("device_modes", {})}
+        self.role_overrides = {str(serial): role for serial, role in self.raw.get("role_overrides", {}).items() if role in ROLES}
         raw_arduino = self.raw.get("arduino", {})
         self.arduino = {
             "port": str(raw_arduino.get("port", "")),
@@ -277,7 +276,12 @@ class ConfigStore:
         raw_profiles = self.raw.get("fluid_profiles", {})
         self.experiment = dict(self.raw.get("experiment", {}))
         self.theme = colors.normalize(self.raw.get("theme", "dark"))
-        self.gas_cylinders = dict(self.raw.get("gas_cylinders", {}))
+        # Cylinder stock belongs to this application session, never to config.
+        if "gas_cylinders" in self.raw:
+            self.raw.pop("gas_cylinders")
+            temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+            temporary.write_text(json.dumps(self.raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            temporary.replace(self.path)
         self.fluid_profiles: dict[str, dict[str, dict[str, Any]]] = {
             str(serial): {str(slot): dict(profile) for slot, profile in slots.items() if isinstance(profile, dict)}
             for serial, slots in raw_profiles.items() if isinstance(slots, dict)
@@ -290,18 +294,17 @@ class ConfigStore:
         temporary.replace(self.path)
         self.raw, self.theme = updated, updated["theme"]
 
-    def save_gas_cylinders(self, records) -> None:
-        updated = {**self.raw, "gas_cylinders": records}
-        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        temporary.replace(self.path)
-        self.raw = updated
-        self.gas_cylinders = dict(records)
-
     def save_roles(self, roles: dict[str, str]) -> None:
         self.raw["roles"] = roles
         self.path.write_text(json.dumps(self.raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.roles = dict(roles)
+
+    def save_role_overrides(self, overrides) -> None:
+        updated = {**self.raw, "role_overrides": dict(overrides)}
+        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+        temporary.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        temporary.replace(self.path)
+        self.raw, self.role_overrides = updated, dict(overrides)
 
     def save_device_modes(self, device_modes: dict[str, str]) -> None:
         self.raw["device_modes"] = device_modes
@@ -425,13 +428,26 @@ class SerialService(threading.Thread):
         self.port_failures.pop(port, None)
         self._discard_client(port)
         self.connected_ports.add(port)
-        self._scan()
-        devices = [device for device in self.devices.values() if device.port == port]
-        if not devices:
+        try:
+            client = self._client(port, max(0.5, self.discovery.get("probe_timeout_s", 0.5)))
+            for attempt in range(3):
+                try:
+                    device = self._probe(client, port)
+                    break
+                except Exception as exc:
+                    self._log(f"CONNECT {port}: попытка {attempt + 1}/3 — {type(exc).__name__}: {exc}")
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.25)
+            previous = self.devices.get(device.serial_number)
+            if previous is not None and previous.port != port:
+                raise ConnectionError("Этот серийный номер уже подключён через другой порт")
+        except Exception:
             self.connected_ports.discard(port)
             self._discard_client(port)
-            raise ConnectionError(f"{port}: EL-FLOW did not answer the ProPar identification read")
-        device = devices[0]
+            raise
+        self.devices[device.serial_number] = device
+        self.events.put(("devices", list(self.devices.values())))
         self._log(f"CONNECTED {port}: serial {device.serial_number}; {device.model}; gas {device.fluid_name}.")
 
     def _disconnect_port(self, port: str) -> None:
@@ -566,6 +582,112 @@ class SerialService(threading.Thread):
             finally:
                 self.events.put(("devices", list(self.devices.values())))
 
+    def _profile_snapshot(self, client, device, *, conditions=True):
+        """Read profile metadata independently of transient live-flow replies."""
+        identity = str(self._read(client, SERIAL_NUMBER, "serial number")).strip()
+        if identity != device.serial_number:
+            raise ValueError("Device identity changed while reading profiles")
+        setpoint = float(self._read(client, FSETPOINT, "setpoint"))
+        if setpoint != 0:
+            raise ValueError("Setpoint changed while reading profiles; zero is required")
+        slot = int(self._read(client, FLUIDSET_INDEX, "fluid-set index"))
+        if not 0 <= slot <= 7:
+            raise IOError("Invalid fluid-set index")
+        gas = str(self._read(client, FLUID_NAME, "fluid name")).strip() or "Unknown"
+        capacity = float(self._read(client, CAPACITY, "capacity"))
+        unit = str(self._read(client, CAPACITY_UNIT, "capacity unit")).strip()
+        if not math.isfinite(capacity) or not unit:
+            raise IOError("Invalid profile capacity or unit")
+        metadata = dict(fluidset_index=slot, fluid_name=gas, capacity=capacity if capacity > 0 else None,
+                        unit=unit, setpoint_flow=setpoint, measured_flow=None)
+        if conditions:
+            metadata.update(inlet_pressure_bar_a=self._optional_flow(client, INLET_PRESSURE),
+                            outlet_pressure_bar_a=self._optional_flow(client, OUTLET_PRESSURE),
+                            fluid_temperature_c=self._optional_flow(client, FLUID_TEMPERATURE),
+                            reference_pressure_bar_a=self._optional_flow(client, REFERENCE_PRESSURE))
+        return replace(device, **metadata)
+
+    def _select_profile_snapshot(self, client, device, slot):
+        acknowledged = client.writeParameter(FLUIDSET_INDEX, slot)
+        previous, current, error = None, None, None
+        for attempt in range(4):
+            # Selecting a fluid set is not necessarily synchronous with the ACK.
+            time.sleep(0.15)
+            try:
+                current = self._profile_snapshot(client, device, conditions=False)
+                signature = (current.fluidset_index, current.fluid_name, current.capacity, current.unit)
+                if current.fluidset_index == slot and signature == previous:
+                    return replace(current,
+                        inlet_pressure_bar_a=self._optional_flow(client, INLET_PRESSURE),
+                        outlet_pressure_bar_a=self._optional_flow(client, OUTLET_PRESSURE),
+                        fluid_temperature_c=self._optional_flow(client, FLUID_TEMPERATURE),
+                        reference_pressure_bar_a=self._optional_flow(client, REFERENCE_PRESSURE))
+                previous = signature
+                error = IOError(f"слот {slot}: переключение ещё не подтверждено")
+            except (IOError, TypeError, OverflowError) as exc:
+                error = exc
+                current, previous = None, None
+        if not acknowledged and current is not None and current.fluidset_index != slot:
+            return None  # Explicitly rejected; a different profile remains active.
+        raise IOError(f"Слот {slot}: не удалось прочитать профиль: {error}")
+
+    def _read_profiles(self, serial_number: str):
+        """Enumerate existing slots at zero setpoint, always restore the initial slot.
+
+        The public ProPar parameters describe the active fluid set, so this is
+        an explicit operator action, never part of discovery or polling.
+        """
+        device = self.devices.get(serial_number)
+        if device is None:
+            raise ConnectionError(f"Device {serial_number} is not connected")
+        client = self._client(device.port, self.serial["timeout_s"])
+        original = self._profile_snapshot(client, device)
+        if (original.fluidset_index is None or original.setpoint_flow != 0 or original.capacity is None
+                or original.fluid_name.casefold() in ("", "unknown")):
+            raise ValueError("Read profiles only at a confirmed zero setpoint and known initial profile")
+        profiles = {original.fluidset_index: original}
+        states, errors = {}, {}
+        try:
+            for slot in range(8):
+                if self._optional_flow(client, FSETPOINT) != 0:
+                    raise ValueError("Setpoint changed while reading profiles")
+                self.events.put(("profile_slot", (serial_number, slot, None, "Чтение…")))
+                try:
+                    current = self._select_profile_snapshot(client, device, slot)
+                    if current is None:
+                        state = "Недоступен"
+                    elif current.capacity is None or current.fluid_name.casefold() in ("", "unknown"):
+                        state = "Не заполнен"
+                    else:
+                        profiles[slot] = current
+                        state = "Прочитан"
+                except IOError as exc:
+                    # One failed slot must not discard all successfully read
+                    # profiles. Mark it explicitly rather than calling it empty.
+                    current, state = None, "Ошибка чтения"
+                    errors[slot] = str(exc)
+                    self._log(f"PROFILE {serial_number}: {exc}")
+                states[slot] = state
+                self.events.put(("profile_slot", (serial_number, slot, profiles.get(slot), state)))
+                self._log(f"PROFILE {serial_number}: слот {slot} — {profiles[slot].fluid_name if slot in profiles else state}")
+        finally:
+            try:
+                restored = self._select_profile_snapshot(client, device, original.fluidset_index)
+                if (restored is None or restored.serial_number != serial_number or restored.fluidset_index != original.fluidset_index
+                        or restored.capacity is None or restored.fluid_name.casefold() in ("", "unknown")
+                        or restored.fluid_name != original.fluid_name or restored.unit != original.unit
+                        or restored.capacity != original.capacity
+                        or restored.setpoint_flow != 0):
+                    raise IOError("Initial profile and zero setpoint not confirmed after profile reading")
+                self.devices[serial_number] = restored
+                self._log(f"PROFILE {serial_number}: исходный профиль {original.fluidset_index} восстановлен")
+            except Exception as exc:
+                self.devices[serial_number] = replace(device, capacity=None, fluidset_index=None, fluid_name="Unknown")
+                raise IOError(f"Не удалось восстановить исходный профиль: {exc}") from exc
+            finally:
+                self.events.put(("devices", list(self.devices.values())))
+        return {"profiles": profiles, "states": states, "errors": errors}
+
     def _handle(self, command: ServiceCommand) -> None:
         self._log(f"COMMAND {command.name}: {command.payload or {}}")
         try:
@@ -575,6 +697,8 @@ class SerialService(threading.Thread):
                 self._apply({serial: 0.0 for serial in (command.payload or {})})
             elif command.name == "activate_fluidset":
                 self._activate_fluidset(command.payload or {})
+            elif command.name == "read_profiles":
+                command.result = self._read_profiles(str((command.payload or {}).get("serial", "")))
             elif command.name == "connect_port":
                 self._connect_port(str((command.payload or {}).get("port", "")))
             elif command.name == "disconnect_port":
@@ -591,7 +715,7 @@ class SerialService(threading.Thread):
             if command.done:
                 command.done.set()
 
-    def submit(self, name: str, payload: dict[str, Any] | None, timeout_s: float = 5) -> None:
+    def submit(self, name: str, payload: dict[str, Any] | None, timeout_s: float = 5) -> Any:
         done = threading.Event()
         command = ServiceCommand(name, payload, done)
         self.commands.put(command)
@@ -599,6 +723,7 @@ class SerialService(threading.Thread):
             raise TimeoutError(f"Timed out waiting for {name}")
         if command.error:
             raise command.error
+        return command.result
 
     def run(self) -> None:
         next_scan = next_poll = 0.0
@@ -682,7 +807,7 @@ class ArduinoNMRService(threading.Thread):
         if self.stopping.is_set() or (cancel_event is not None and cancel_event.is_set()):
             raise InterruptedError("Восстановление/проверка Arduino остановлена оператором")
 
-    def _connect(self, settings: dict[str, Any], cancel_event=None, deadline: float | None = None) -> None:
+    def _connect(self, settings: dict[str, Any], cancel_event=None, deadline: float | None = None, require_identity=False) -> None:
         port = str(settings.get("port", "")).strip()
         if not port:
             raise ValueError("Choose an Arduino COM port")
@@ -693,7 +818,7 @@ class ArduinoNMRService(threading.Thread):
         self._status(f"Подключение Arduino: {port}, {baudrate} бод…")
         self._log(f"Opening {port} at {baudrate} baud.")
         self.port = serial.Serial(port=port, baudrate=baudrate, timeout=0.1, write_timeout=1)
-        self.settings = {**self.settings, **settings, "port": port, "baudrate": baudrate}
+        self.settings = {**self.settings, **{key: value for key, value in settings.items() if not key.startswith('_')}, "port": port, "baudrate": baudrate}
         startup_deadline = time.monotonic() + startup_timeout
         if deadline is not None:
             startup_deadline = min(startup_deadline, deadline)
@@ -707,12 +832,31 @@ class ArduinoNMRService(threading.Thread):
                 self.relay_capable = True
             if line == "CAPABILITY RELAY_MASK":
                 self.relay_selection_capable = True
-            if line == ARDUINO_READY:
+            if line == ARDUINO_READY and (not require_identity or (self.relay_capable and self.relay_selection_capable)):
                 self.ready = True
                 self._status(f"Arduino готова · {port}")
                 return
         self._close_port()
         raise TimeoutError(f"Arduino did not send '{ARDUINO_READY}' within {startup_timeout:g} s")
+
+    def _auto_connect(self, payload):
+        settings = payload["settings"]
+        cancel = payload.get("cancel_event")
+        ports = candidate_ports(list_ports.comports(), arduino=True, exclude=payload.get("exclude_ports", ()),
+                                include_non_usb=payload.get("include_non_usb", False), preferred=self.settings.get("port", ""))
+        for port in ports:
+            self._check_cancelled(cancel)
+            self._status(f"Поиск Arduino: проверяю {port}…")
+            try:
+                self._connect({**settings, "port": port}, cancel_event=cancel, require_identity=True)
+                return dict(self.settings)
+            except InterruptedError:
+                self._close_port()
+                raise
+            except Exception:
+                self._close_port()
+                self._log(f"{port}: прошивка PHIP Control не подтверждена; порт освобождён.")
+        raise ConnectionError("Arduino с прошивкой PHIP Control не найдена. Проверьте USB, прошивку и свободен ли порт.")
 
     def _off_checkpoint(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Catch delayed USB/reset faults after OFF, then require a fresh ACK.
@@ -900,7 +1044,10 @@ class ArduinoNMRService(threading.Thread):
     def _handle(self, command: ArduinoCommand) -> None:
         try:
             if command.name == "connect":
-                self._connect(command.payload or {})
+                settings = command.payload or {}
+                self._connect(settings, cancel_event=settings.get("_cancel_event"))
+            elif command.name == "connect_auto":
+                command.result = self._auto_connect(command.payload or {})
             elif command.name == "trigger":
                 command.result = self._trigger_and_wait(command.payload or {})
             elif command.name == "valves":
@@ -922,6 +1069,8 @@ class ArduinoNMRService(threading.Thread):
             command.error = exc
             self._status(f"Ошибка Arduino: {exc}")
             self._log(f"Ошибка команды {command.name}: {exc}")
+            if command.name in ("connect", "connect_auto"):
+                self._close_port()
             if command.name in ("valves", "off_checkpoint", "recover_off"):
                 # Stop renewing the host lease after an unconfirmed relay
                 # command. Try OFF once; a broken link times out on the board.
@@ -1302,7 +1451,7 @@ class ManualFlowCard(ttk.LabelFrame):
 
     def update_device(self, device: DeviceInfo, role: str, mode: str) -> None:
         self.configure(text=f"MFC {device.serial_number} · {device.port}")
-        mode_label = "чтение потока" if mode == "Read flow" else "выставление потока"
+        mode_label = "управление потоком"
         self.gas_var.set(f"Газ: {device.fluid_name}   ·   {mode_label}")
         self.unit_var.set(device.unit)
         measured = "нет данных" if device.measured_flow is None else f"{device.measured_flow:.1f} {device.unit}"
@@ -1329,7 +1478,8 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         self.store, self.events = store, queue.Queue()
         self.devices: dict[str, DeviceInfo] = {}
         self.roles = dict(store.roles)
-        self.device_modes = dict(store.device_modes)
+        self.role_overrides = dict(getattr(store, "role_overrides", {}))
+        self.device_modes = {serial: "Set flow" for serial in store.device_modes}
         self.service = SerialService(store.serial, store.discovery, self.events)
         default_arduino = {"port": "", "baudrate": 115200, "spectrum_timeout_s": 180.0, "startup_timeout_s": 8.0}
         self.arduino_settings = {**default_arduino, **getattr(store, "arduino", {})}
@@ -1338,7 +1488,10 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         self.operation_mode = tk.StringVar(value="automatic-arduino")
         self.operation_mode_hint = tk.StringVar()
         self.available_port_var = tk.StringVar(value="")
-        self.arduino_port_var = tk.StringVar(value=str(self.arduino_settings["port"]))
+        self.arduino_port_var = tk.StringVar(value=AUTO_PORT)
+        self.mfc_status_var = tk.StringVar(value="Выберите COM-порт расходомера и нажмите «Подключить MFC»")
+        self.mfc_connecting = False
+        self.connection_cancel = threading.Event()
         self.arduino_baudrate_var = tk.StringVar(value=str(self.arduino_settings["baudrate"]))
         self.arduino_timeout_var = tk.StringVar(value=str(self.arduino_settings["spectrum_timeout_s"]))
         self.arduino_status_var = tk.StringVar(value="Arduino не подключена.")
@@ -1349,10 +1502,14 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         self.manual_valve_status_var = tk.StringVar(value="Состояние реле не подтверждено.")
         self.manual_cards: dict[str, ManualFlowCard] = {}
         self.role_device_var, self.role_var = tk.StringVar(value="Нет приборов"), tk.StringVar(value="Unassigned")
-        self.device_mode_var = tk.StringVar(value="Read flow")
+        self.device_mode_var = tk.StringVar(value="Set flow")
+        self.device_detail_var = tk.StringVar()
         self.fluidset_var = tk.StringVar(value="")
         self.profile_gas_var = tk.StringVar(value="—")
         self.profile_change_pending = False
+        self.available_profiles = {}
+        self.profile_slot_states = {}
+        self._profile_table_serial = None
         self.profile_status_var = tk.StringVar(value="")
         self.inlet_pressure_var = tk.StringVar(value="")
         self.outlet_pressure_var = tk.StringVar(value="")
@@ -1656,16 +1813,16 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             self.status_var.set(self.design_status_var.get())
 
     def _update_available_ports(self) -> None:
-        ports = sorted(
-            item.device for item in list_ports.comports()
-            if self.store.discovery["include_non_usb"] or item.vid is not None
-        )
-        self.available_port_box["values"] = ports
-        if self.available_port_var.get() not in ports:
-            self.available_port_var.set(ports[0] if ports else "")
-        self.arduino_port_box["values"] = ports
-        if self.arduino_port_var.get() not in ports:
-            self.arduino_port_var.set(ports[0] if ports else "")
+        ports = sorted({item.device for item in list_ports.comports()})
+        self.arduino_port_box["values"] = (AUTO_PORT, *ports)
+        if self.arduino_port_var.get() not in (AUTO_PORT, *ports) and not self.arduino_connecting:
+            self.arduino_port_var.set(AUTO_PORT)
+        arduino_port = self.arduino.settings.get("port", "") if self.arduino.ready or self.arduino.port is not None else ""
+        connected = {device.port for device in self.devices.values()}
+        mfc_ports = [port for port in ports if port != arduino_port and port not in connected]
+        self.mfc_port_box["values"] = tuple(mfc_ports)
+        if self.available_port_var.get() not in mfc_ports:
+            self.available_port_var.set(mfc_ports[0] if mfc_ports else "")
 
     def _refresh_available_ports(self) -> None:
         self._update_available_ports()
@@ -1695,12 +1852,16 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         automatic = self.operation_mode.get() in AUTOMATIC_MODES
         valves_mode = self.operation_mode.get() == "automatic-arduino-valves"
         running = bool(self.runner and self.runner.is_alive())
-        busy = running or self.manual_valve_pending or self.arduino_connecting or self.profile_change_pending
+        busy = running or self.manual_valve_pending or self.arduino_connecting or self.mfc_connecting or self.profile_change_pending
         profile_device = self.devices.get(self.role_device_var.get())
         can_change_profile = (profile_device is not None and not busy and not self.manual_commands_pending
                               and not any(self.manual_setpoints.values()) and profile_device.setpoint_flow == 0)
-        self.profile_choice.configure(state="readonly" if can_change_profile else "disabled")
-        self.activate_profile_button.configure(state="normal" if can_change_profile else "disabled")
+        self.read_profiles_button.configure(state="normal" if can_change_profile else "disabled")
+        selected_profile = self.fluidset_var.get()
+        known_slots = self.available_profiles.get(self.role_device_var.get(), {})
+        can_activate = (can_change_profile and selected_profile.isdigit() and int(selected_profile) in known_slots
+                        and int(selected_profile) != profile_device.fluidset_index)
+        self.activate_profile_button.configure(state="normal" if can_activate else "disabled")
         selection_locked = busy or self.manual_valve_requires_off
         self.relay_selection_box.configure(state="disabled" if selection_locked else "readonly")
         self.manual_relay_selection_box.configure(state="disabled" if selection_locked else "readonly")
@@ -1715,18 +1876,20 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         self.manual_valve_off_button.configure(state="normal" if manual_ready and self.arduino.relay_capable else "disabled")
         connection_locked = busy or self.arduino_connecting
         held_relay = self.manual_valve_requires_off and self.arduino.ready
-        self.arduino_connect_button.configure(state="disabled" if connection_locked or held_relay else "normal")
+        flow_active = bool(self.manual_commands_pending or any(self.manual_setpoints.values()) or
+                           any(device.setpoint_flow is not None and device.setpoint_flow > 0 for device in self.devices.values()))
+        self.mfc_connect_button.configure(state="disabled" if connection_locked or self.manual_valve_requires_off or flow_active else "normal")
+        self.mfc_port_box.configure(state="disabled" if connection_locked or flow_active else "readonly")
+        self.mfc_disconnect_button.configure(state="disabled" if connection_locked or self.manual_valve_requires_off or flow_active else "normal")
+        self.role_cells.set_enabled(not connection_locked and not self.manual_valve_requires_off and not flow_active)
+        self.arduino_connect_button.configure(state="disabled" if connection_locked or held_relay or flow_active else "normal")
         self.arduino_disconnect_button.configure(state="disabled" if connection_locked or self.manual_valve_requires_off else "normal")
         self.arduino_port_box.configure(state="disabled" if connection_locked or held_relay else "readonly")
         for entry in self.arduino_setting_entries:
             entry.configure(state="disabled" if connection_locked or held_relay else "normal")
         relay_mask = self._selected_relay_mask()
         self.cycle_diagram.relay_label = RELAY_SELECTION_LABELS[str(relay_mask)]
-        self.relay_wiring_var.set({
-            1: "D4 → IN1 переключается; D5 → IN2 всегда HIGH (OFF).",
-            2: "D5 → IN2 переключается; D4 → IN1 всегда HIGH (OFF).",
-            3: "D4 → IN1 и D5 → IN2 переключаются вместе.",
-        }[relay_mask] + " LOW = ON, HIGH = OFF.")
+        self.relay_wiring_var.set("D4 → IN1; D5 → IN2")
         if running:
             topology = "single" if self.plan_alkene_serial is None else "pair"
         elif not self.devices:
@@ -1793,7 +1956,7 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         for button in self.mode_buttons:
             button.configure(state="disabled" if busy else "normal")
         for serial_number, card in self.manual_cards.items():
-            card.set_enabled(not automatic and not self.profile_change_pending and self.device_modes.get(serial_number, "Read flow") == "Set flow"
+            card.set_enabled(not automatic and not busy
                              and serial_number not in self.manual_commands_pending)
         units = sorted({device.unit for device in self.devices.values()})
         self.plan_unit_var.set("Поток: " + " / ".join(units) if units else "")
@@ -1825,7 +1988,7 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             card.update_device(
                 self.devices[serial_number],
                 self.roles.get(serial_number, "Unassigned"),
-                self.device_modes.get(serial_number, "Read flow"),
+                "Set flow",
             )
         if self.manual_cards:
             self.manual_empty_label.pack_forget()
@@ -1908,26 +2071,51 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             self.role_device_var.set(selected[0])
             self._load_role()
 
-    def _connect_selected_port(self) -> None:
-        port = self.available_port_var.get()
-        if not port:
-            messagebox.showwarning("Нет COM-порта", "Выберите COM-порт расходомера.")
+    def _connection_search_allowed(self, allow_off_recovery=False):
+        return not (self.mfc_connecting or self.arduino_connecting or self.profile_change_pending
+                    or self.manual_valve_pending or (self.manual_valve_requires_off and not (allow_off_recovery and not self.arduino.ready))
+                    or (self.runner and self.runner.is_alive()) or self.manual_commands_pending
+                    or any(self.manual_setpoints.values())
+                    or any(d.setpoint_flow is not None and d.setpoint_flow > 0 for d in self.devices.values()))
+
+    def _connect_selected_mfc(self) -> None:
+        if not self._connection_search_allowed():
+            self.status_var.set("Подключение недоступно: остановите опыт, обнулите уставки и выключите реле.")
             return
-        self._append_connection_log(f"{time.strftime('%H:%M:%S')}  UI: connect button pressed for {port}.")
+        port = self.available_port_var.get()
+        arduino_port = self.arduino.settings.get("port", "") if self.arduino.ready or self.arduino.port is not None else ""
+        if not port or port == arduino_port:
+            self.mfc_status_var.set("Выберите COM-порт расходомера; порт Arduino использовать нельзя.")
+            return
+        if any(device.port == port for device in self.devices.values()):
+            self.mfc_status_var.set(f"{port}: расходомер уже подключён.")
+            return
+        self.connection_cancel.clear()
+        self.mfc_connecting = True
+        self.mfc_status_var.set(f"Подключение MFC: {port}…")
+        self._update_operation_mode_controls()
         threading.Thread(target=self._run_connection_command, args=("connect_port", port), daemon=True).start()
 
     def _disconnect_selected_port(self) -> None:
-        port = self.available_port_var.get()
-        if not port:
-            messagebox.showwarning("Нет COM-порта", "Выберите COM-порт.")
+        if not self._connection_search_allowed():
             return
+        selected = self.tree.selection()
+        device = self.devices.get(selected[0]) if selected else None
+        if device is None:
+            messagebox.showwarning("Нет прибора", "Выберите расходомер в таблице.")
+            return
+        port = device.port
+        self.mfc_connecting = True
+        self._update_operation_mode_controls()
         self._append_connection_log(f"{time.strftime('%H:%M:%S')}  UI: disconnect button pressed for {port}.")
         threading.Thread(target=self._run_connection_command, args=("disconnect_port", port), daemon=True).start()
 
-    def _arduino_settings_from_ui(self) -> dict[str, Any]:
+    def _arduino_settings_from_ui(self, allow_auto=False) -> dict[str, Any]:
         port = self.arduino_port_var.get().strip()
-        if not port:
-            raise ValueError("Выберите COM-порт Arduino")
+        if port in (AUTO_PORT, ""):
+            port = self.arduino.settings.get("port", "") if self.arduino.ready else ""
+        if not port and not allow_auto:
+            raise ValueError("Сначала подключите Arduino")
         try:
             baudrate = int(self.arduino_baudrate_var.get().strip())
             timeout_s = float(self.arduino_timeout_var.get().replace(",", "."))
@@ -1953,25 +2141,52 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             return
         if self.arduino_connecting:
             return
+        if not self._connection_search_allowed(allow_off_recovery=True):
+            self.arduino_status_var.set("Подключение недоступно: обнулите поток и дождитесь завершения команд.")
+            return
         try:
-            settings = self._arduino_settings_from_ui()
+            settings = self._arduino_settings_from_ui(allow_auto=True)
         except ValueError as exc:
             messagebox.showwarning("Настройки Arduino", str(exc))
             return
         self.arduino_connecting = True
+        self.connection_cancel.clear()
         self._update_operation_mode_controls()
         self.arduino_status_var.set(f"Подключение к {settings['port']}; ожидание готовности Arduino…")
         self._append_connection_log(f"{time.strftime('%H:%M:%S')}  UI: Arduino connect requested for {settings['port']}.")
-        threading.Thread(target=self._run_arduino_connect, args=(settings,), daemon=True).start()
+        if self.arduino_port_var.get() in (AUTO_PORT, ""):
+            self.arduino_status_var.set("Ищу Arduino с прошивкой PHIP Control…")
+            excluded = list({device.port for device in self.devices.values()})
+            threading.Thread(target=self._run_arduino_search, args=(settings, excluded), daemon=True).start()
+        else:
+            if any(device.port == settings['port'] for device in self.devices.values()):
+                self.arduino_connecting = False
+                self.arduino_status_var.set("Этот порт уже занят расходомером. Выберите «Автоматически».")
+                self._update_operation_mode_controls()
+                return
+            threading.Thread(target=self._run_arduino_connect, args=(settings,), daemon=True).start()
+
+    def _run_arduino_search(self, settings, excluded):
+        try:
+            timeout = max(12, (settings['startup_timeout_s'] + 2) * len(list_ports.comports()) + 3)
+            result = self.arduino.submit("connect_auto", {"settings": settings, "exclude_ports": excluded,
+                                         "cancel_event": self.connection_cancel,
+                                         "include_non_usb": self.store.discovery.get("include_non_usb", False)}, timeout_s=timeout)
+            self.events.put(("arduino_connected", result))
+        except Exception as exc:
+            self.connection_cancel.set()
+            self.events.put(("arduino_connection_error", str(exc)))
 
     def _run_arduino_connect(self, settings: dict[str, Any]) -> None:
         try:
-            self.arduino.submit("connect", settings, timeout_s=settings["startup_timeout_s"] + 3)
+            self.arduino.submit("connect", {**settings, "_cancel_event": self.connection_cancel}, timeout_s=settings["startup_timeout_s"] + 3)
             self.events.put(("arduino_connected", settings))
         except Exception as exc:
             self.events.put(("arduino_connection_error", str(exc)))
 
     def _disconnect_arduino(self) -> None:
+        if self.mfc_connecting:
+            return
         if self.manual_valve_pending or (self.manual_valve_requires_off and self.arduino.ready):
             self.manual_valve_status_var.set("Сначала выключите реле и дождитесь подтверждения OFF.")
             return
@@ -1994,19 +2209,26 @@ class GasLineApp(GasInventoryUI, tk.Tk):
 
     def _run_connection_command(self, action: str, port: str) -> None:
         try:
-            self.service.submit(action, {"port": port}, timeout_s=12)
+            self.service.submit(action, {"port": port}, timeout_s=45)
             self.events.put(("connection_log", f"{time.strftime('%H:%M:%S')}  UI: {action} completed for {port}."))
             self.events.put(("connection_status", f"{port}: подключён." if action == "connect_port" else f"{port}: отключён."))
         except Exception as exc:
             message = f"{action} failed for {port}: {exc}"
             self.events.put(("connection_log", f"{time.strftime('%H:%M:%S')}  UI: {message}"))
             self.events.put(("connection_error", message))
+        finally:
+            self.events.put(("mfc_connection_finished", None))
 
     def _update_devices(self, devices: list[DeviceInfo]) -> None:
         self.gas_inventory.sample(devices)
-        self._save_gas_inventory()
         previous_serials = set(self.devices)
         self.devices = {device.serial_number: device for device in devices}
+        for serial in set(self.available_profiles) - set(self.devices):
+            self.available_profiles.pop(serial)
+            self.profile_slot_states.pop(serial, None)
+        for serial_number, device in self.devices.items():
+            self.device_modes[serial_number] = "Set flow"
+            self.roles[serial_number] = self.role_overrides.get(serial_number, infer_gas_role(device.fluid_name))
         unseen = set(self.tree.get_children())
         for serial_number, device in self.devices.items():
             capacity = "unknown" if device.capacity is None else f"{device.capacity:.6g} {device.unit}"
@@ -2014,7 +2236,7 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             values = (
                 serial_number,
                 ROLE_LABELS.get(self.roles.get(serial_number, "Unassigned"), "Не назначена"),
-                MODE_LABELS.get(self.device_modes.get(serial_number, "Read flow"), "Чтение потока"),
+                device.fluid_name,
                 device.port,
                 "ProPar",
                 device.model,
@@ -2028,6 +2250,7 @@ class GasLineApp(GasInventoryUI, tk.Tk):
                 self.tree.insert("", "end", iid=serial_number, values=values)
         for serial_number in unseen:
             self.tree.delete(serial_number)
+        self.role_cells.sync({serial: self.roles[serial] for serial in self.devices}, self.role_overrides)
         for item in self.live_tree.get_children():
             if item not in self.devices:
                 self.live_tree.delete(item)
@@ -2045,25 +2268,19 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         serials = sorted(self.devices)
         self.device_count_var.set(f"MFC подключено: {len(serials)}" if serials else "Нет подключённых MFC")
         if previous_serials != set(serials):
-            self.status_var.set("Приборы подключены. Выберите режим MFC и перейдите к эксперименту." if serials else "Нет подключённых приборов. Выберите COM-порт.")
+            self.status_var.set("Приборы подключены. Роли определены по активному газу." if serials else "Выберите COM-порт и нажмите «Подключить MFC».")
         if serials:
             self.devices_empty_label.pack_forget()
         elif not self.devices_empty_label.winfo_manager():
             self.devices_empty_label.pack(anchor="w", pady=(8, 0))
-        self.role_device_box["values"] = serials
         self._update_manual_cards()
         if serials:
-            self.role_device_box.configure(state="readonly")
-            self.device_mode_box.configure(state="readonly")
             if self.role_device_var.get() not in serials:
                 self.role_device_var.set(serials[0])
                 self._load_role()
         else:
-            self.role_device_box.configure(state="disabled")
-            self.device_mode_box.configure(state="disabled")
             self.role_device_var.set("Нет приборов")
             self.role_var.set("Unassigned")
-            self.device_mode_var.set("Read flow")
             self._load_role()
         selected = self.devices.get(self.role_device_var.get())
         if selected is not None:
@@ -2118,7 +2335,7 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         self._load_cylinder()
         serial_number = self.role_device_var.get()
         self.role_var.set(self.roles.get(serial_number, "Unassigned"))
-        self.device_mode_var.set(self.device_modes.get(serial_number, "Read flow"))
+        self.device_mode_var.set("Set flow")
         device = self.devices.get(serial_number)
         if device is None:
             self.device_detail_var.set("")
@@ -2130,6 +2347,7 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             self.fluid_temperature_var.set("")
             self.reference_pressure_var.set("")
             self._conditions_snapshot = None
+            self._refresh_profile_table()
             return
         self._conditions_snapshot = self._condition_snapshot(device)
         self.device_detail_var.set(f"{device.model} · {device.port} · газ в приборе: {device.fluid_name}")
@@ -2141,10 +2359,78 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         self.outlet_pressure_var.set("" if device.outlet_pressure_bar_a is None else f"{device.outlet_pressure_bar_a:g}")
         self.fluid_temperature_var.set("" if device.fluid_temperature_c is None else f"{device.fluid_temperature_c:g}")
         self.reference_pressure_var.set("" if device.reference_pressure_bar_a is None else f"{device.reference_pressure_bar_a:g}")
+        self._refresh_profile_table()
+
+    def _refresh_profile_table(self):
+        serial = self.role_device_var.get()
+        device = self.devices.get(serial)
+        switched = serial != self._profile_table_serial
+        self._profile_table_serial = serial
+        profiles = self.available_profiles.setdefault(serial, {}) if device else {}
+        states = self.profile_slot_states.get(serial, {})
+        if device and device.fluidset_index is not None:
+            profiles[device.fluidset_index] = device
+        selection = self.profile_tree.selection()
+        chosen = None if switched or not selection else selection[0]
+        for iid in self.profile_tree.get_children():
+            if not device:
+                self.profile_tree.delete(iid)
+        for slot in range(8) if device else ():
+            profile = profiles.get(slot)
+            active = device is not None and slot == device.fluidset_index
+            number = lambda value: "—" if value is None else f"{value:g}"
+            state = "Активный" if active else states.get(slot, "Прочитан" if profile else "Не прочитан")
+            values = ((slot, profile.fluid_name, f"{number(profile.capacity)} {profile.unit}",
+                       number(profile.inlet_pressure_bar_a), number(profile.outlet_pressure_bar_a),
+                       number(profile.fluid_temperature_c), number(profile.reference_pressure_bar_a), state)
+                      if profile else (slot, "—", "—", "—", "—", "—", "—", state))
+            iid = str(slot)
+            if self.profile_tree.exists(iid):
+                self.profile_tree.item(iid, values=values, tags=("active",) if active else ())
+            else:
+                self.profile_tree.insert("", "end", iid=iid, values=values, tags=("active",) if active else ())
+            self.profile_tree.move(iid, "", slot)
+        if chosen is None and device and device.fluidset_index is not None:
+            chosen = str(device.fluidset_index)
+        if chosen is not None and self.profile_tree.exists(chosen):
+            self.profile_tree.selection_set(chosen)
+            self.fluidset_var.set(chosen)
+        else:
+            self.fluidset_var.set("")
+        if switched:
+            self.profile_status_var.set("Для загрузки остальных профилей нажмите «Прочитать все 8 слотов»." if device and not states else "")
+
+    def _select_profile(self, _event=None):
+        selected = self.profile_tree.selection()
+        self.fluidset_var.set(selected[0] if selected else "")
+        self._update_operation_mode_controls()
+
+    def _read_profiles(self):
+        device = self.devices.get(self.role_device_var.get())
+        if (not self._connection_search_allowed() or device is None or device.setpoint_flow != 0):
+            messagebox.showwarning("Чтение профилей", "Остановите эксперимент и дождитесь нулевой уставки MFC.")
+            return
+        if not messagebox.askyesno("Прочитать профили",
+                f"Прочитать профили 0–7 на {device.serial_number}?\n\n"
+                "Для чтения программа временно переключит профили и затем вернёт исходный. "
+                "Перекройте подачу газа перед чтением. Уставка останется нулевой."):
+            return
+        self.profile_change_pending = True
+        self.profile_status_var.set(f"{device.serial_number}: чтение профилей…")
+        self._update_operation_mode_controls()
+        threading.Thread(target=self._run_profile_read, args=(device.serial_number,), daemon=True).start()
+
+    def _run_profile_read(self, serial):
+        result, error = None, None
+        try:
+            timeout = max(90, self.store.serial.get("timeout_s", 0.4) * 280 + 15)
+            result = self.service.submit("read_profiles", {"serial": serial}, timeout_s=timeout)
+        except Exception as exc:
+            error = str(exc)
+        self.events.put(("profile_read_finished", (serial, result, error)))
 
     def _activate_fluidset(self) -> None:
-        if (self.profile_change_pending or (self.runner and self.runner.is_alive())
-                or self.manual_commands_pending or any(self.manual_setpoints.values())):
+        if not self._connection_search_allowed():
             messagebox.showwarning("Смена профиля недоступна", "Остановите эксперимент и обнулите ручные уставки перед сменой профиля.")
             return
         serial_number = self.role_device_var.get()
@@ -2161,6 +2447,9 @@ class GasLineApp(GasInventoryUI, tk.Tk):
                 raise ValueError
         except ValueError:
             messagebox.showwarning("Выберите профиль", "Выберите слот существующего профиля от 0 до 7.")
+            return
+        if fluidset == device.fluidset_index:
+            self.profile_status_var.set(f"Профиль {fluidset} уже активен.")
             return
         if not messagebox.askyesno(
             "Активировать профиль",
@@ -2183,37 +2472,35 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             error = str(exc)
         self.events.put(("profile_change_finished", (serial_number, fluidset, error)))
 
-    def _save_role(self) -> None:
-        serial_number, role = self.role_device_var.get(), self.role_var.get()
+    def _set_device_role(self, serial_number, role) -> None:
+        if not self._connection_search_allowed():
+            self.status_var.set("Смена роли недоступна во время опыта, подачи газа или подключения.")
+            self.role_cells.sync({serial: self.roles[serial] for serial in self.devices}, self.role_overrides)
+            return
         if serial_number not in self.devices:
-            messagebox.showwarning("Нет прибора", "Выберите подключённый прибор.")
             return
-        self.roles[serial_number] = role
-        self.store.save_roles(self.roles)
+        overrides = dict(self.role_overrides)
+        if role is None:
+            overrides.pop(serial_number, None)
+        elif role in ROLES:
+            overrides[serial_number] = role
+        else:
+            return
+        try:
+            self.store.save_role_overrides(overrides)
+        except (OSError, AttributeError) as exc:
+            self.status_var.set("Не удалось сохранить роль: " + str(exc))
+            return
+        self.role_overrides = overrides
         self._update_devices(list(self.devices.values()))
-        self.status_var.set(f"Роль {serial_number} сохранена: {ROLE_LABELS.get(role, role)}.")
-
-    def _save_device_mode(self) -> None:
-        serial_number, mode = self.role_device_var.get(), self.device_mode_var.get()
-        if serial_number not in self.devices:
-            messagebox.showwarning("Нет прибора", "Выберите подключённый прибор.")
-            return
-        if mode not in MFC_MODES:
-            messagebox.showwarning("Неверный режим MFC", "Выберите чтение или управление потоком.")
-            return
-        self.device_modes[serial_number] = mode
-        self.store.save_device_modes(self.device_modes)
-        self._update_devices(list(self.devices.values()))
-        label = "чтение потока" if mode == "Read flow" else "выставление потока"
-        self.status_var.set(f"Режим {serial_number}: {label}.")
+        self._design_changed()
+        self.status_var.set(f"{serial_number}: роль {ROLE_LABELS[self.roles[serial_number]]}" + (" (автоматически)." if role is None else " (вручную)."))
 
     def _role_devices(self) -> tuple[DeviceInfo, DeviceInfo]:
         h2 = [self.devices[serial] for serial, role in self.roles.items() if role == "H2" and serial in self.devices]
         alkene = [self.devices[serial] for serial, role in self.roles.items() if role == "Alkene" and serial in self.devices]
         if len(h2) != 1 or len(alkene) != 1:
-            raise ValueError("Назначьте одному MFC роль «Водород», другому — «Алкен».")
-        if h2[0].unit != alkene[0].unit:
-            raise ValueError("Единицы потока у приборов различаются. Для смеси нужны одинаковые единицы.")
+            raise ValueError("Для смеси нужны один MFC с ролью «Водород» и один с ролью «Углеводород». Проверьте газовые профили и роли в таблице.")
         if h2[0].capacity is None or alkene[0].capacity is None:
             raise ValueError("Не удалось прочитать диапазоны обоих MFC. Подача заблокирована.")
         for device in (h2[0], alkene[0]):
@@ -2223,8 +2510,6 @@ class GasLineApp(GasInventoryUI, tk.Tk):
     def _validate_automatic_device(self, device: DeviceInfo) -> None:
         if device.capacity is None:
             raise ValueError(f"Не удалось прочитать диапазон {device.serial_number}. Подача заблокирована.")
-        if self.device_modes.get(device.serial_number, "Read flow") != "Set flow":
-            raise ValueError(f"{device.serial_number}: выберите «Управление потоком» на вкладке «Подключение».")
         if device.fluidset_index is None or device.fluid_name.casefold() in ("", "unknown"):
             raise ValueError(f"{device.serial_number}: не удалось прочитать активный профиль и газ из прибора.")
 
@@ -2314,6 +2599,9 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         self.completed_points_var.set(f"Завершено: {done} из {len(rows)}" + (f"; t4 прервана: {warnings}" if warnings else ""))
 
     def _manual_flow_request(self, serial_number: str, flow: float) -> None:
+        if self.mfc_connecting or self.arduino_connecting:
+            messagebox.showwarning("Подключение выполняется", "Дождитесь завершения поиска приборов.")
+            return
         if self.profile_change_pending and flow:
             messagebox.showwarning("Смена профиля", "Дождитесь подтверждения профиля перед подачей потока.")
             return
@@ -2329,9 +2617,6 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         device = self.devices.get(serial_number)
         if device is None:
             messagebox.showwarning("Нет прибора", "Сначала подключите MFC.")
-            return
-        if self.device_modes.get(serial_number, "Read flow") != "Set flow":
-            messagebox.showwarning("Режим чтения", f"{serial_number}: выберите «Управление потоком» на вкладке «Подключение».")
             return
         if not math.isfinite(flow) or flow < 0:
             messagebox.showwarning("Неверный поток", "Введите конечное число, не меньше нуля.")
@@ -2413,6 +2698,9 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             return None
 
     def _start_experiment(self) -> None:
+        if self.mfc_connecting:
+            messagebox.showwarning("Поиск MFC", "Дождитесь завершения поиска расходомеров.")
+            return
         if self.profile_change_pending:
             messagebox.showwarning("Смена профиля", "Дождитесь завершения смены профиля MFC.")
             return
@@ -2484,6 +2772,12 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             confirmed = messagebox.askyesno("Запуск эксперимента", prompt)
         if not confirmed:
             return
+        if alkene is not None and h2.unit != alkene.unit:
+            self._append_connection_log(
+                f"{time.strftime('%H:%M:%S')}  WARNING: Разные единицы потока: "
+                f"{h2.serial_number} — {h2.unit}; {alkene.serial_number} — {alkene.unit}. "
+                "Уставки передаются в единицах каждого MFC, без пересчёта. "
+                "Числовое отношение уставок может отличаться от физического отношения потоков.")
         self.runner = ExperimentRunner(
             self.service, plan, h2.serial_number, None if alkene is None else alkene.serial_number, self.events,
             arduino=self.arduino if arduino_mode else None,
@@ -2653,8 +2947,14 @@ class GasLineApp(GasInventoryUI, tk.Tk):
                 elif kind == "connection_status":
                     self.port_warning_var.set("")
                     self.status_var.set(payload)
+                    if self.mfc_connecting:
+                        self.mfc_status_var.set(payload)
+                elif kind == "mfc_connection_finished":
+                    self.mfc_connecting = False
+                    self._update_available_ports()
                 elif kind == "connection_error":
                     self.port_warning_var.set(payload)
+                    self.mfc_status_var.set(payload)
                     self.status_var.set("Не удалось подключиться. Подробности на вкладке «Консоль».")
                 elif kind == "arduino_log":
                     self._append_connection_log(payload)
@@ -2664,14 +2964,17 @@ class GasLineApp(GasInventoryUI, tk.Tk):
                     self.arduino_connecting = False
                     self.arduino_connect_button.configure(state="normal")
                     self.arduino_settings = dict(payload)
+                    self.arduino_status_var.set("Arduino готова · " + payload["port"])
                     if hasattr(self.store, "save_arduino"):
                         self.store.save_arduino(self.arduino_settings)
                     self.manual_valve_status_var.set("Arduino готова; состояние реле не подтверждено.")
+                    self._update_available_ports()
                     self._append_connection_log(f"{time.strftime('%H:%M:%S')}  UI: Arduino connected on {payload['port']}.")
                 elif kind == "arduino_disconnected":
                     self.arduino_connecting = False
                     self.arduino_connect_button.configure(state="normal")
                     self.arduino_status_var.set("Arduino не подключена.")
+                    self._update_available_ports()
                     self.manual_valve_status_var.set("Arduino отключена. Текущее состояние реле не подтверждено.")
                     self._append_connection_log(f"{time.strftime('%H:%M:%S')}  UI: Arduino disconnected.")
                 elif kind == "arduino_connection_error":
@@ -2701,6 +3004,30 @@ class GasLineApp(GasInventoryUI, tk.Tk):
                         card.command_var.set(f"Ошибка команды: {error}")
                     self._append_connection_log(f"{time.strftime('%H:%M:%S')}  MANUAL ERROR {serial_number}: {error}")
                     self._update_operation_mode_controls()
+                elif kind == "profile_slot":
+                    serial, slot, profile, state = payload
+                    self.profile_slot_states.setdefault(serial, {})[slot] = state
+                    if profile is not None:
+                        self.available_profiles.setdefault(serial, {})[slot] = profile
+                    if self.role_device_var.get() == serial:
+                        self._refresh_profile_table()
+                        self.profile_status_var.set(f"{serial}: слот {slot} / 7 — {state}")
+                elif kind == "profile_read_finished":
+                    serial, result, error = payload
+                    self.profile_change_pending = False
+                    self._design_changed()
+                    if result:
+                        self.available_profiles[serial] = result["profiles"]
+                        self.profile_slot_states[serial] = result["states"]
+                    for slot, state in self.profile_slot_states.get(serial, {}).items():
+                        if state == "Чтение…":
+                            self.profile_slot_states[serial][slot] = "Ошибка чтения"
+                    count = len(self.available_profiles.get(serial, {}))
+                    faults = len((result or {}).get("errors", {}))
+                    self.profile_status_var.set(("Ошибка чтения профилей: " + error) if error else
+                                                f"{serial}: прочитано профилей — {count} из 8; ошибок — {faults}. Исходный профиль восстановлен.")
+                    self._append_connection_log(f"{time.strftime('%H:%M:%S')}  PROFILE: {self.profile_status_var.get()}")
+                    self._load_role()
                 elif kind == "profile_change_finished":
                     serial_number, fluidset, error = payload
                     self.profile_change_pending = False
@@ -2719,7 +3046,6 @@ class GasLineApp(GasInventoryUI, tk.Tk):
         if self.winfo_exists():
             if self.gas_inventory.running and self.runner is not None and not self.runner.is_alive():
                 self.gas_inventory.finish()
-                self._save_gas_inventory(force=True)
                 self._refresh_gas_panel()
             if self.time_estimate is not None:
                 self.remaining_time_var.set(self.time_estimate.remaining_text())
@@ -2727,6 +3053,13 @@ class GasLineApp(GasInventoryUI, tk.Tk):
             self.after(100, self._consume_events)
 
     def _close(self) -> None:
+        if self.mfc_connecting or self.arduino_connecting:
+            self.connection_cancel.set()
+            self.progress_var.set("Завершение подключения перед закрытием…")
+            if not getattr(self, "_close_pending", False):
+                self._close_pending = True
+                self.after(100, self._retry_close)
+            return
         if self.profile_change_pending:
             self.progress_var.set("Ожидание подтверждения профиля перед закрытием…")
             if not getattr(self, "_close_pending", False):
@@ -2750,7 +3083,6 @@ class GasLineApp(GasInventoryUI, tk.Tk):
                 self._close_pending = True
                 self.after(100, self._retry_close)
             return
-        self._save_gas_inventory(force=True)
         self.service.shutdown()
         self.arduino.shutdown()
         self._shutdown_started = time.monotonic()
